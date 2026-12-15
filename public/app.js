@@ -239,8 +239,9 @@ function numberCell(n,unit=''){
 }
 function comparison(box,label,metric,rows,opts={}){
   const avg=different()&&opts.additive!==false;
-  const headers=[label,metric,...(B?['Prior','Change']:[]),...(avg?['Per day','Prior / day']:[])];
-  table(box,headers,rows.map(([name,a,b])=>[name,a,...(B?[b,opts.covered&&!opts.covered(name)?'Partial':delta(a,b)]:[]),...(avg?[a==null?null:fmt(a/lengthOf(A),2),b==null?null:fmt(b/lengthOf(B),2)]:[])]),{bars:true,...opts});
+  const baseline=B&&opts.baseline;
+  const headers=[label,metric,...(B?['Prior','Change']:[]),...(avg?['Per day','Prior / day']:[]),...(baseline?['3-mo avg / month']:[])];
+  table(box,headers,rows.map(([name,a,b,key])=>[name,a,...(B?[b,opts.covered&&!opts.covered(name)?'Partial':delta(a,b)]:[]),...(avg?[a==null?null:fmt(a/lengthOf(A),2),b==null?null:fmt(b/lengthOf(B),2)]:[]),...(baseline?[baseline(key)]:[])]),{bars:true,...opts});
 }
 function ranked(box,key,metric='Visits',opts={}){
   comparison(box,opts.label||'Source',metric,join(A[key],B?.[key]).map(([name,a,b])=>[name,a?.current??null,b?.current??null]),opts);
@@ -360,12 +361,29 @@ function tracking(box){
   const begins='2026-12-10';
   box.append(node('p',A.end<begins?'Tracking began after this period.':(A.start<'2026-12-11'||B?.start<'2026-12-11'?'Partial coverage · ':'')+'Marketo submission attempts since Dec 10, 2026. Launch tests excluded.','sep'));
 }
+function averageFor(group){
+  if(!B||!A.benchmark)return null;
+  return key=>{
+    const total=A.history?.[group]?.[key];
+    return Number.isFinite(total)?Number((total/3).toFixed(1)):null;
+  };
+}
+function benchmarkCaption(box,group,since){
+  if(!B||!A.benchmark||!since)return;
+  const h=A.benchmark,dates=dateText(h.start)+' – '+dateText(h.end);
+  const eligible=new Date(since.slice(0,7)+'-01T00:00:00Z');
+  eligible.setUTCMonth(eligible.getUTCMonth()+4);
+  const note=h.start<=since?'Tracking started mid-month. First eligible report starts '+dateText(eligible)+'.':
+    !A.history?.[group]?'Incomplete history. No average shown.':'Monthly average over three complete months.';
+  box.append(node('small','Benchmark · '+dates+' · '+note,'sep sub'));
+}
 function actions(box){
   comparison(box,'Action','Events',join(A.actions,B?.actions).map(([k,a,b])=>{
     const name=node('span',k);
     name.dataset.since=(a||b).since;name.append(node('small','Since '+(a||b).since,'sub'));
-    return [name,a?.count,b?.count];
-  }),{additive:false,covered:name=>A.start>name.dataset.since&&B.start>name.dataset.since});
+    return [name,a?.count,b?.count,k];
+  }),{additive:false,baseline:averageFor('actions'),covered:name=>A.start>name.dataset.since&&B.start>name.dataset.since});
+  benchmarkCaption(box,'actions',A.actions?.map(a=>a.since).sort().at(-1)||'2026-11-26');
   box.append(node('small','Launch windows may include tests. A dash means no measurement.','sub'));
 }
 // Audited calendar-day observation, independent of the selected period total.
@@ -389,7 +407,7 @@ function overview(notes){
     emailNote(area,A);emailNote(area,B,true);
   });
   const search=panel('Non-branded search clicks','third');
-  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start),true);
+  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start&&r.nonBranded?.complete!==false),true);
   explain(search,'search');
   const pairs=[['Selected',A.nonBranded?.current],...(B?[['Comparison',B.nonBranded?.current]]:[])];
   const max=Math.max(1,...pairs.map(r=>r[1]||0));
@@ -418,7 +436,8 @@ function overview(notes){
   }
   root.append(summary);
   const forms=panel('Get Started by market','half');
-  comparison(forms,'Market','Attempts',join(A.getStarted?.regions,B?.getStarted?.regions,'market').map(([m,a,b])=>[markets[m],a?.count,b?.count]),{additive:false,covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});tracking(forms);
+  comparison(forms,'Market','Attempts',join(A.getStarted?.regions,B?.getStarted?.regions,'market').map(([m,a,b])=>[markets[m],a?.count,b?.count,m]),{additive:false,baseline:averageFor('regions'),covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});
+  benchmarkCaption(forms,'regions',A.trackingStart);tracking(forms);
   actions(panel('Key website actions','half'));
   const campaigns=panel('Top campaigns by visits');
   function count(r,k){return !r||r.end<r.trackingStart||r.errors.ga4?null:r.campaigns?.filter(v=>v.campaign===k).reduce((n,v)=>n+v.count,0)}

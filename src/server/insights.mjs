@@ -3,7 +3,7 @@ const days=r=>1+(Date.parse(r.end)-Date.parse(r.start))/86400000;
 const num=n=>n.toLocaleString('en-US',{maximumFractionDigits:1});
 const pct=x=>num(100*x)+'%';
 const available=r=>r&&!r.errors?.ga4&&r.start>='2026-03-06'&&r.current&&r.covered!==false;
-const searchOK=r=>r&&!r.errors?.gsc&&r.gscFrom===r.start&&r.gscThrough===r.end;
+const searchOK=r=>r&&!r.errors?.gsc&&r.nonBranded?.complete!==false&&r.gscFrom===r.start&&r.gscThrough===r.end;
 const measured=r=>available(r)&&r.start>=r.firstFullDay&&Number.isFinite(r.getStarted?.count);
 const namedMonth=d=>new Date(d).toLocaleDateString('en-US',{month:'short',year:'numeric',timeZone:'UTC'});
 function change(a,b,A,B,label,unique=false,search=false){
@@ -37,6 +37,14 @@ export function insights(A,B){
    const read=r=>key==='ai'?r?.ai?.current:key==='search'?r?.nonBranded?.current:r?.current?.[key];
    const a=read(A),b=read(B);
    out[key]=change(a,b,A,B,label,key==='users',key==='search');
+   if(key==='search'){
+     const h=A.searchHistory;
+     if(B&&h&&Number.isFinite(h.search)){
+       const avg=h.search/3;
+       out.baseline.search=namedMonth(h.start)+' – '+namedMonth(h.end)+' · '+num(avg)+' clicks/month · '+(h.search/days(h)).toFixed(2)+' per day';
+     }else if(B)out.baseline.search='Three-month average unavailable · Check finalized Search Console coverage.';
+     continue;
+   }
    const h=A.history;
    if(B&&available(A)&&h&&Number.isFinite(h[key])&&Number.isFinite(a)){
      const month=A.start.endsWith('-01')&&A.start.slice(0,7)===A.end.slice(0,7)&&new Date(Date.parse(A.end)+86400000).getUTCDate()===1;

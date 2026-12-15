@@ -63,6 +63,18 @@ function bucket(d,grain){
  const jan4=Date.UTC(+d.slice(0,4),0,4);
  return fmt(jan4+day*((+d.slice(4)-1)*7-(new Date(jan4).getUTCDay()+6)%7));
 }
+// Calendar months immediately preceding the month in which the selection starts.
+function historyWindow(date){
+ const first=new Date(date.slice(0,7)+'-01T00:00:00Z');
+ const end=fmt(first.getTime()-day);
+ const start=fmt(first.setUTCMonth(first.getUTCMonth()-3));
+ return {start,end};
+}
+function completeDays(range,dates){
+ const seen=new Set(dates);
+ for(let t=Date.parse(range.start);t<=Date.parse(range.end);t+=day)if(!seen.has(fmt(t)))return false;
+ return true;
+}
 async function overview(c,query){
  const days=(Date.parse(c.end)-Date.parse(c.start))/day+1;
  const [grain,dim]=days>180?['month','yearMonth']:days>90?['week','isoYearIsoWeek']:['day','date'];
@@ -70,20 +82,34 @@ async function overview(c,query){
  const primary=query([spec([],m),spec([dim],m),actionsSpec,spec(['sessionSource'],undefined,ai),spec([campaign],undefined,named),...forms(c)]);
  const stats=([users=0,sessions=0,views=0,engaged=0]=[])=>({users,sessions,views,engaged});
 
- const first=new Date(c.start.slice(0,7)+'-01T00:00:00Z');
- const end=fmt(first.getTime()-day);
- const start=fmt(first.setUTCMonth(first.getUTCMonth()-3));
  const history=async()=>{
+   if(!c.benchmark)return;
+   const {start,end}=c.benchmark;
    if(start<'2026-03-06')return;
+   const actionsReady=Object.values(actionList).some(([,since])=>start>since);
+   const formsReady=start>=FULL;
+   const specs=[spec(['yearMonth'],m),spec(['yearMonth'],['sessions'],ai)];
+   if(actionsReady||formsReady)specs.push(spec(['date']));
+   if(actionsReady)specs.push(actionsSpec);
+   if(formsReady)specs.push(...forms({start,end}));
    try{
-     const [months,assist]=await query([spec(['yearMonth'],m),spec(['yearMonth'],['sessions'],ai)].map(q=>({...q,dateRanges:[{startDate:start,endDate:end}]})));
-     if(months.length===3){
-       const sum=(rows,i)=>rows.reduce((a,row)=>a+row[1][i],0);
-       c.history={start,end,users:sum(months,0),sessions:sum(months,1),views:sum(months,2)};
-       if(assist.length===3)c.history.ai=sum(assist,0);
+     const [months,assist,dates,events,attempts]=await query(specs.map(q=>({...q,dateRanges:[{startDate:start,endDate:end}]})));
+     if(months.length!==3)return;
+     const sum=(rows,i)=>rows.reduce((a,row)=>a+row[1][i],0);
+     c.history={start,end,users:sum(months,0),sessions:sum(months,1),views:sum(months,2)};
+     if(assist.length===3)c.history.ai=sum(assist,0);
+     if(!dates||!completeDays(c.benchmark,dates.map(([[d]])=>iso(d))))return;
+     const historical={start,end};
+     if(events){
+       actions(historical,events);
+       c.history.actions=Object.fromEntries(historical.actions.filter(a=>start>a.since).map(a=>[a.name,a.count]));
+     }
+     if(attempts){
+       const {regions}=submitted(historical,attempts);
+       c.history.regions=Object.fromEntries(regions.map(r=>[r.market,r.count]));
      }
    }catch{c.history=null}
- }
+ };
  const [[summary,trend,acts,refs,camps,raw]]=await Promise.all([primary,history()]);
  c.covered=summary.length>0&&trend.length>0&&(grain!=='day'||trend.length===days);
  const {regions}=submitted(c,raw),sum=k=>c.end<START?null:regions.reduce((a,r)=>a+r[k],0);
@@ -177,11 +203,19 @@ async function search(c,tab,env){
  const {post}=env.google;
  const token=await env.google.accessToken('GSC');
  const url='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent('https://www.fragomenworkright.com/')+'/searchAnalytics/query';
- const q=async(dimensions,operator,expression)=>(await post(url,token,{startDate:c.start,endDate:c.end,dimensions,rowLimit:2000,dataState:'final',...(operator?{dimensionFilterGroups:[{filters:[{dimension:'query',operator,expression}]}]}:{})})).rows||[];
+ const q=async(dimensions,operator,expression,range=c)=>(await post(url,token,{startDate:range.start,endDate:range.end,dimensions,rowLimit:2000,dataState:'final',...(operator?{dimensionFilterGroups:[{filters:[{dimension:'query',operator,expression}]}]}:{})})).rows||[];
  const allow=new Set(JSON.parse(env.GSC_APPROVED_QUERIES||'[]'));
- const [dates,rows]=await Promise.all([q(['date']),tab==='overview'?q([],'excludingRegex','(?i)frag[ -]?omen|work[ -]?right'):tab==='traffic'&&allow.size?q(['query','page'],'includingRegex','^('+[...allow].map(t=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&')).join('|')+')$'):[]]);
+ const nonBrand=range=>q([],'excludingRegex','(?i)frag[ -]?omen|work[ -]?right',range);
+ const benchmark=async()=>{
+   if(!c.benchmark)return;
+   try{
+     const [calendar,clicks]=await Promise.all([q(['date'],null,null,c.benchmark),nonBrand(c.benchmark)]);
+     if(completeDays(c.benchmark,calendar.map(r=>r.keys[0])))c.searchHistory={...c.benchmark,search:clicks.reduce((sum,r)=>sum+r.clicks,0)};
+   }catch{c.searchHistory=null}
+ };
+ const [dates,rows]=await Promise.all([q(['date']),tab==='overview'?nonBrand(c):tab==='traffic'&&allow.size?q(['query','page'],'includingRegex','^('+[...allow].map(t=>t.replace(/[.*+?^$(){}|[\]\\]/g,'\\$&')).join('|')+')$'):[],benchmark()]);
  const days=dates.map(r=>r.keys[0]).sort();c.gscFrom=days[0]??null;c.gscThrough=days.at(-1)??null;
- if(tab==='overview')c.nonBranded={current:days.length?rows.reduce((a,r)=>a+r.clicks,0):null};
+ if(tab==='overview')c.nonBranded={current:days.length?rows.reduce((a,r)=>a+r.clicks,0):null,complete:completeDays(c,days)};
  if(tab==='traffic'){
   c.queries=rows.filter(r=>allow.has(r.keys[0])).map(({keys,clicks,impressions,position})=>({term:keys[0],page:new URL(keys[1]).pathname,clicks,impressions,position})).filter(r=>pathOK(r.page));
   c.queryCoverage=allow.size?'Reviewed search terms · finalized Google Search data':'Search terms pending publication review';
@@ -206,13 +240,13 @@ function filtersFor(p){
  if(dev){if(!['desktop','mobile','tablet','smart tv'].includes(dev))invalid();filters.push(cond(device,dev))}
  return filters;
 }
-async function report(tab,range,filters,env){
+async function report(tab,range,filters,env,benchmark){
  const pending=env.pending;
- const id=JSON.stringify([tab,range,filters,env.GSC_APPROVED_QUERIES]),cached=memo.get(id);
+ const id=JSON.stringify([tab,range,filters,benchmark,env.GSC_APPROVED_QUERIES]),cached=memo.get(id);
  if(cached?.expiresAt>Date.now())return cached;
  if(pending.has(id))return pending.get(id);
  const job=(async()=>{
-  const c={...range,trackingStart:START,firstFullDay:FULL,errors:{},sourceChecks:{}};
+  const c={...range,benchmark,trackingStart:START,firstFullDay:FULL,errors:{},sourceChecks:{}};
   const run=async(service,fn)=>{
    try{await fn()}catch{c.errors[service]='Report unavailable. Try again shortly.'}
    c.sourceChecks[service]=now();
@@ -239,7 +273,7 @@ export async function period(req,config){
   if(url.search.length>1000||[...p.keys()].some(k=>p.getAll(k).length!==1)||!Object.hasOwn(reports,tab)||!['previous','year','month','custom','off'].includes(compareMode))invalid();
   const range=span(p.get('start'),p.get('end')),prior=compareMode==='off'?null:span(p.get('compareStart'),p.get('compareEnd'));
   const filters=tab==='traffic'?filtersFor(p):[];
-  const load=r=>r?report(tab,r,filters,env):null;
+  const load=r=>r?report(tab,r,filters,env,tab==='overview'&&prior&&r===range?historyWindow(r.start):undefined):null;
   const [current,comparison]=await Promise.all([load(range),load(prior)]);
   return Response.json({current,comparison,compareMode,...(tab==='overview'?{insights:insights(current,comparison)}:{})},{headers:{'Cache-Control':'private,no-store','X-Robots-Tag':'noindex, nofollow'}});
  }catch(e){return Response.json({error:'Report unavailable'},{status:e instanceof InvalidQuery?400:503})}
