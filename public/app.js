@@ -735,7 +735,7 @@ function requestKey(name){
 function request(key){
   if(pending.has(key))return pending.get(key);
   const task=fetch(key+'&refresh=1').then(res=>{
-    if(!res.ok)throw Error('Report unavailable');
+    if(res.status===401)lockReport();if(!res.ok)throw Error('Report unavailable');
     return res.json();
   }).then(data=>{
     cache.set(key,data);
@@ -842,3 +842,23 @@ $('pdf').onclick=()=>window.print();
 addEventListener('beforeprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(true)));
 addEventListener('afterprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(false)));
 apply();
+
+// Remove visible report data on expiry, sign-out in another tab or a restored session.
+function lockReport(){
+ document.documentElement.style.visibility='hidden';
+ cache.clear();location.reload();
+}
+const sessionChannel=typeof BroadcastChannel==='function'?new BroadcastChannel('wr-signout-'+mount):null;
+if(sessionChannel)sessionChannel.onmessage=lockReport;
+$('logout').onsubmit=async event=>{
+ event.preventDefault();
+ const button=$('logout').querySelector('button');button.disabled=true;
+ try{
+  const response=await fetch(location.pathname+location.search,{method:'POST',body:new URLSearchParams({action:'logout'})});
+  if(!response.ok||!response.redirected)throw Error();
+  sessionChannel?.postMessage('logout');lockReport();
+ }catch{button.disabled=false;button.textContent='Retry sign out'}
+};
+addEventListener('pageshow',event=>{if(event.persisted)lockReport()});
+const lifetime=Number(document.documentElement.dataset.sessionTtl);
+if(lifetime>0)setTimeout(lockReport,lifetime*1000);

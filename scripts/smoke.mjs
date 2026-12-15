@@ -1,4 +1,4 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {pbkdf2Sync,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -10,8 +10,8 @@ for(const k of ['GA4_READONLY_OAUTH','GSC_READONLY_OAUTH']){
   assert(env[k], 'Missing '+k);
   delete process.env[k];
 }
-const username='local-qa',password=randomBytes(32).toString('hex');
-env.WR_REVIEWER_DIGESTS=JSON.stringify([createHash('sha256').update(username+':'+password).digest('hex')]);
+const password=randomBytes(32).toString('hex'),salt=randomBytes(16).toString('hex');
+env.WR_GATE_CONFIG=JSON.stringify({salt,hash:pbkdf2Sync(password,salt,600000,32,'sha256').toString('hex'),key:randomBytes(32).toString('hex')});
 const server=spawn(process.execPath,['dist/server/entry.mjs'],{env,stdio:['ignore','pipe','inherit']});
 let browser;
 try {
@@ -19,17 +19,23 @@ try {
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
   for(const path of ['/','/api/period?tab=overview']){
     const res=await fetch(host+path);
-    assert.equal(res.status,401);
+    assert.equal(res.status,path==='/'?200:401);
+    assert.match(res.headers.get('x-robots-tag'),/noindex/);
     assert.match(res.headers.get('cache-control'),/no-store/);
   }
-  const p=await browser.newPage({httpCredentials:{username,password,origin:new URL(host).origin}}),errors=[],reports=new Map();
+  const p=await browser.newPage(),errors=[],reports=new Map();
+  await p.goto(host+'/');
+  await p.fill('#password','wrong-password');await p.click('button[value=login]');
+  await p.getByRole('alert').waitFor({timeout:4000});
+  await p.fill('#password',password);await p.click('button[value=login]');
+  await p.locator('#logout').waitFor({timeout:5000});
   p.on('pageerror',e=>errors.push(e.name));
   p.on('response',res=>{
     if(!res.url().startsWith(host))errors.push('Unexpected path');
     if(res.status()>=400&&res.status()!==401)errors.push(new URL(res.url()).pathname+' '+res.status());
     if(res.url().includes('/api/period?'))reports.set(new URL(res.url()).searchParams.get('tab'),res);
   });
-  const main=await p.goto(host+'/?period=28&compareMode=previous#overview');
+  const main=await p.reload();
   assert.match(main.headers()['x-robots-tag'],/noindex/);
   for(const tab of ['overview','traffic','content','leads','health']){
     await p.locator('nav a[href="#'+tab+'"]').click({timeout:6000});
@@ -67,6 +73,9 @@ try {
   assert.deepEqual(data.current.errors,{});
   assert(data.current.devices.every(d=>d.name==='mobile'));
   console.log('Verified map, CSV, mobile filter and comparison off');
+  await p.click('#logout button');await p.waitForSelector('#password',{timeout:5000});
+  assert.equal((await p.request.get(host+'/api/period?tab=overview')).status(),401);
+  console.log('Signed out. Report API denied.');
   assert.deepEqual(errors,[]);
   console.log('Verified both ranges and six widths at',base);
 }finally{

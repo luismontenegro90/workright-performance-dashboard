@@ -1,5 +1,11 @@
 import {getSecret} from 'astro:env/server';
 import {restricted} from './server/access.mjs';
-
-// No public fallback. Both HTML and the data endpoint go through this gate.
-export const onRequest=({request},next)=>restricted(request,getSecret('WR_REVIEWER_DIGESTS'),next);
+const base=import.meta.env.BASE_URL.replace(/\/$/,'');
+export const onRequest=(context,next)=>{
+ let address='unknown';
+ try{address=context.clientAddress||address}catch{}
+ return restricted(context.request,getSecret('WR_GATE_CONFIG'),remaining=>{
+  context.locals.remaining=remaining;
+  return next();
+ },base,address);
+};
