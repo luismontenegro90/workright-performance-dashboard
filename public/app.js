@@ -245,9 +245,17 @@ function comparison(box,label,metric,rows,opts={}){
 function ranked(box,key,metric='Visits',opts={}){
   comparison(box,opts.label||'Source',metric,join(A[key],B?.[key]).map(([name,a,b])=>[name,a?.current??null,b?.current??null]),opts);
 }
-function kpi(box,a,b,unit='',additive=false,valid=true){
+function kpi(box,a,b,unit='',additive=false,valid=true,overviewMetric=false){
   box.append(node('strong',value(a,unit),'value'));
-  if(B){const line=node('div',null,'row');line.append(valid?delta(a,b,unit):node('small','Partial coverage','warn'),node('small','Prior '+value(b,unit)));box.append(line)}
+  if(B){
+    const line=node('div',null,'row');
+    const unequal=overviewMetric&&different();
+    const badge=!valid?node('small','Partial coverage','warn'):
+      unequal&&!additive?node('small','Unequal periods','sub'):
+      unequal&&Number.isFinite(a)&&Number.isFinite(b)?delta(a/lengthOf(A),b/lengthOf(B),unit):delta(a,b,unit);
+    if(unequal&&additive&&valid)badge.append(' per day');
+    line.append(badge,node('small','Prior '+value(b,unit)));box.append(line);
+  }
   if(different()&&valid&&additive&&a!=null&&b!=null)box.append(node('small',fmt(a/lengthOf(A),2)+' vs. '+fmt(b/lengthOf(B),2)+' per day','sub'));
 }
 function buckets(r,items,metric,grain,zeroSince){
@@ -365,16 +373,24 @@ function emailNote(box,r,prior=false){
   if(!r||r.errors.ga4||r.start>'2026-11-24'||r.end<'2026-11-24')return;
   box.append(node('p',(prior?'Comparison':'Selected')+' · Nov 24, 2026 · GA4 attributed 1,167 of 1,299 visits to i9-audit-guide-eblast2 (hre / email). Send log pending.','sep sub'));
 }
-function overview(){
+function overview(notes){
+  const complete=[A,B].filter(Boolean).every(r=>!r.errors.ga4&&r.start>='2026-03-06'&&r.covered!==false);
+  function explain(box,key){
+    if(!notes?.[key])return;
+    box.append(node('p',notes[key],'wr-explanation'));
+    if(notes.baseline?.[key])box.append(node('small',notes.baseline[key],'sub wr-benchmark'));
+  }
   const hero=panel('Audience','wide hero');
   switcher(hero,['Visitors','Visits','Pageviews'],(area,label)=>{
     const metric={Visitors:'users',Visits:'sessions',Pageviews:'views'}[label];
-    kpi(area,A.current?.[metric],B?.current?.[metric],'',metric!=='users');
+    kpi(area,A.current?.[metric],B?.current?.[metric],'',metric!=='users',complete,true);
+    explain(area,metric);
     chart(area,label,r=>r.daily,metric);
     emailNote(area,A);emailNote(area,B,true);
   });
   const search=panel('Non-branded search clicks','third');
-  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start));
+  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start),true);
+  explain(search,'search');
   const pairs=[['Selected',A.nonBranded?.current],...(B?[['Comparison',B.nonBranded?.current]]:[])];
   const max=Math.max(1,...pairs.map(r=>r[1]||0));
   for(const [i,[name,n]] of pairs.entries()){
@@ -383,14 +399,24 @@ function overview(){
   }
   search.append(node('small','Reported terms excluding Fragomen and WorkRight. Finalized through '+(A.gscThrough||'unavailable')+'.','sep sub'));
   const ai=panel('AI assistant visits','third');
-  kpi(ai,A.ai?.current,B?.ai?.current,'',true);ranked(ai,'aiSources','Visits',{limit:3});
-  const summary=node('div',null,'insight');
-  const peak=[...(A.daily||[])].sort((a,b)=>b.users-a.users)[0];
-  if(peak)summary.append(node('p','Peak '+grain(A)+' · '+fmt(peak.users)+' visitors during the '+grain(A)+' starting '+dateText(peak.date<A.start?A.start:peak.date)+'.'));
-  const leader=A.topCampaigns?.[0];
-  if(leader)summary.append(node('p',leader.name+' led named campaigns with '+fmt(leader.current)+' visits.'));
-  if(A.getStarted?.count!=null)summary.append(node('p',fmt(A.getStarted.count)+' Get Started attempts recorded since '+dateText(A.start>A.trackingStart?A.start:A.trackingStart)+'.'));
-  if(summary.children.length){summary.prepend(node('h2','Highlights'));root.append(summary)}
+  kpi(ai,A.ai?.current,B?.ai?.current,'',true,complete,true);explain(ai,'ai');ranked(ai,'aiSources','Visits',{limit:3});
+  const summary=node('section',null,'insight');
+  const header=node('div',null,'row wr-insight-head');
+  const link=node('a','View GA4 Insights ↗','wr-google');
+  link.href='https://analytics.google.com/analytics/web/#/a385841514p526321443/insights/hub';
+  link.target='_blank';link.rel='noopener noreferrer';
+  link.setAttribute('aria-label','View GA4 Insights in a new tab. WorkRight Analytics access required.');
+  header.append(node('h2','Dashboard insights'),link);summary.append(header);
+  const observations=node('div',null,'wr-observations');
+  for(const text of notes?.highlights||['Insights are unavailable for this report.'])observations.append(node('p',text));
+  summary.append(observations);
+  if(notes?.rules){
+    const rules=notes.rules,method=node('details',null,'wr-method');
+    method.append(node('summary','How these insights are calculated'),node('small',
+      'The dashboard flags changes over '+fmt(100*rules.change)+'%, campaign shares above '+fmt(100*rules.majority)+'% and engagement below '+fmt(100*rules.engagement)+'%. Trends require '+rules.minCount+' observations per period. Unequal ranges use daily averages for additive counts. Unique visitors are compared over equal ranges only. Benchmarks use the three full calendar months before the selected start. These are descriptive checks. Google’s own insights open separately and require property access.','sub'));
+    summary.append(method);
+  }
+  root.append(summary);
   const forms=panel('Get Started by market','half');
   comparison(forms,'Market','Attempts',join(A.getStarted?.regions,B?.getStarted?.regions,'market').map(([m,a,b])=>[markets[m],a?.count,b?.count]),{additive:false,covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});tracking(forms);
   actions(panel('Key website actions','half'));
@@ -642,7 +668,7 @@ function show(data){
   if(tab!=='health'&&reports.every(r=>r.errors?.ga4&&(r.errors?.gsc||['content','leads'].includes(tab)))){
     root.append(node('p','No report is available. Retry to refresh the selected dates.','empty'));return;
   }
-  views[tab]();
+  if(tab==='overview')overview(data.insights);else views[tab]();
   if(tab==='traffic'){
     const [acq,device]=root.querySelectorAll('article.half');
     acq.classList.add('acquisition');device.classList.add('devices');

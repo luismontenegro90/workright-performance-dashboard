@@ -1,3 +1,4 @@
+import {insights} from './insights.mjs';
 import {googleClient} from './google.mjs';
 const property='properties/526321443';
 class InvalidQuery extends Error {}
@@ -65,9 +66,26 @@ function bucket(d,grain){
 async function overview(c,query){
  const days=(Date.parse(c.end)-Date.parse(c.start))/day+1;
  const [grain,dim]=days>180?['month','yearMonth']:days>90?['week','isoYearIsoWeek']:['day','date'];
- const m=['totalUsers','sessions','screenPageViews'];
- const [summary,trend,acts,refs,camps,raw]=await query([spec([],m),spec([dim],m),actionsSpec,spec(['sessionSource'],undefined,ai),spec([campaign],undefined,named),...forms(c)]);
- const stats=([users=0,sessions=0,views=0]=[])=>({users,sessions,views});
+ const m=['totalUsers','sessions','screenPageViews','engagedSessions'];
+ const primary=query([spec([],m),spec([dim],m),actionsSpec,spec(['sessionSource'],undefined,ai),spec([campaign],undefined,named),...forms(c)]);
+ const stats=([users=0,sessions=0,views=0,engaged=0]=[])=>({users,sessions,views,engaged});
+
+ const first=new Date(c.start.slice(0,7)+'-01T00:00:00Z');
+ const end=fmt(first.getTime()-day);
+ const start=fmt(first.setUTCMonth(first.getUTCMonth()-3));
+ const history=async()=>{
+   if(start<'2026-03-06')return;
+   try{
+     const [months,assist]=await query([spec(['yearMonth'],m),spec(['yearMonth'],['sessions'],ai)].map(q=>({...q,dateRanges:[{startDate:start,endDate:end}]})));
+     if(months.length===3){
+       const sum=(rows,i)=>rows.reduce((a,row)=>a+row[1][i],0);
+       c.history={start,end,users:sum(months,0),sessions:sum(months,1),views:sum(months,2)};
+       if(assist.length===3)c.history.ai=sum(assist,0);
+     }
+   }catch{c.history=null}
+ }
+ const [[summary,trend,acts,refs,camps,raw]]=await Promise.all([primary,history()]);
+ c.covered=summary.length>0&&trend.length>0&&(grain!=='day'||trend.length===days);
  const {regions}=submitted(c,raw),sum=k=>c.end<START?null:regions.reduce((a,r)=>a+r[k],0);
  actions(c,acts);c.current=stats(summary[0]?.[1]);c.granularity=grain;
  c.daily=trend.map(([[d],v])=>({date:bucket(d,grain),...stats(v)})).sort((a,b)=>a.date.localeCompare(b.date));
@@ -223,6 +241,6 @@ export async function period(req,config){
   const filters=tab==='traffic'?filtersFor(p):[];
   const load=r=>r?report(tab,r,filters,env):null;
   const [current,comparison]=await Promise.all([load(range),load(prior)]);
-  return Response.json({current,comparison,compareMode},{headers:{'Cache-Control':'private,no-store','X-Robots-Tag':'noindex, nofollow'}});
+  return Response.json({current,comparison,compareMode,...(tab==='overview'?{insights:insights(current,comparison)}:{})},{headers:{'Cache-Control':'private,no-store','X-Robots-Tag':'noindex, nofollow'}});
  }catch(e){return Response.json({error:'Report unavailable'},{status:e instanceof InvalidQuery?400:503})}
 }

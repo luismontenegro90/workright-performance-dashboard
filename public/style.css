@@ -179,3 +179,16 @@ td:not(:first-child){overflow-wrap:normal}
   .seg button svg{width:14px;height:14px}
 }
 @media(max-width:370px){.hero .seg button{flex-basis:100%}}
+
+.wr-explanation{margin:16px 0 12px;line-height:1.55;color:#dfedf6;font-size:14px;overflow-wrap:anywhere}
+.wr-benchmark{display:block;margin:0 0 16px}
+.wr-insight-head,.wr-method{grid-column:1/-1}
+.wr-insight-head{justify-content:space-between;gap:12px;flex-wrap:wrap}
+.wr-google{display:inline-flex;align-items:center;min-height:40px;padding:8px 16px;border-radius:8px;border:1px solid #49819b;background:#153f55;color:#b4edff;font-size:14px;font-weight:600;text-decoration:none}
+.wr-google:hover,.wr-google:focus-visible{background:#235979;color:white;outline:2px solid #78daf3;outline-offset:2px}
+.wr-method summary{cursor:pointer;color:#c2dfeb;font-size:13px}
+.wr-method small{display:block;margin-top:12px;max-width:90ch}
+.insight p{margin:0;overflow-wrap:anywhere}
+@media print{.wr-google,.wr-method{display:none}}
+
+.wr-observations{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:var(--gap)}
