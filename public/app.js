@@ -360,12 +360,18 @@ function actions(box){
   }),{additive:false,covered:name=>A.start>name.dataset.since&&B.start>name.dataset.since});
   box.append(node('small','Launch windows may include tests. A dash means no measurement.','sub'));
 }
+// Audited calendar-day observation, independent of the selected period total.
+function emailNote(box,r,prior=false){
+  if(!r||r.errors.ga4||r.start>'2026-11-24'||r.end<'2026-11-24')return;
+  box.append(node('p',(prior?'Comparison':'Selected')+' · Nov 24, 2026 · GA4 attributed 1,167 of 1,299 visits to i9-audit-guide-eblast2 (hre / email). Send log pending.','sep sub'));
+}
 function overview(){
   const hero=panel('Audience','wide hero');
   switcher(hero,['Visitors','Visits','Pageviews'],(area,label)=>{
     const metric={Visitors:'users',Visits:'sessions',Pageviews:'views'}[label];
     kpi(area,A.current?.[metric],B?.current?.[metric],'',metric!=='users');
     chart(area,label,r=>r.daily,metric);
+    emailNote(area,A);emailNote(area,B,true);
   });
   const search=panel('Non-branded search clicks','third');
   kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start));
@@ -568,10 +574,29 @@ function health(){
   checks.append(node('p',A.untaggedDefinition));
   checks.append(node('h3','Website visits over time'));
   chart(checks,'Sessions',r=>r.daily,'sessions');
+  emailNote(checks,A);emailNote(checks,B,true);
+  const evidence=panel('Automation review','half');
+  evidence.append(node('p','Selected US locations · Low engagement alone cannot confirm automation. No location is excluded.','sub'));
+  if(A.watch){
+    table(evidence,['Location','Visits','Engaged visits'],A.watch.map(v=>[v.city,v.visits,v.engaged]));
+    comparison(evidence,'Review','Visits',[
+      ['Reported by GA4',A.reportedSessions,B?.reportedSessions],
+      ['Excluded here',0,B?.watch?0:null],
+      ['Retained',A.reportedSessions,B?.reportedSessions]
+    ]);
+    evidence.append(node('small','Awaiting log evidence. GA4 totals remain unchanged.','sub'));
+  }else evidence.append(node('p','Location review unavailable.','warn'));
+  const tags=panel('Campaign tag review','half');
+  if(A.tagChecks){
+    table(tags,['Medium','Visits','Without campaign'],A.tagChecks.map(t=>[t.type==='qr'?'QR':t.type,t.total||null,t.total?t.missing:null]));
+    tags.append(node('p',A.tagChecks.some(t=>t.missing)?'Review missing campaign names.':'No missing names detected for observed media.','sep'));
+    tags.append(node('small','Only identifiable email, partner and QR media are checked. A dash means no matching visits. Fully untagged links require an inventory.','sub'));
+    for(const row of A.untaggedSources)tags.append(node('p',row.name+' · '+fmt(row.current)+' visits without a campaign. Verify the placement.'));
+  }else tags.append(node('p','Campaign review unavailable.','warn'));
   const days=(A.daily||[]).map(r=>r.sessions).sort((a,b)=>a-b),median=days[Math.floor(days.length/2)];
-  const spikes=(A.daily||[]).filter(r=>days.length>=7&&r.sessions>3*median);
+  const spikes=(A.daily||[]).filter(r=>r.date!=='2026-11-24'&&days.length>=7&&r.sessions>3*median);
   const review=panel('Checks requiring evidence','checks');
-  table(review,['Check','Last checked','Next action'],[['Fragomen & HandOff traffic','Unverified','Test both internal traffic rules.'],['Form starts','Unverified','Validate same-session steps in GA4.'],['Campaign tags',A.checkedAt?.slice(0,10),'Review email, partner and QR links.'],['Unusual days',A.checkedAt?.slice(0,10),days.length<7?'Select at least seven observed days.':spikes.length?spikes.length+' days above 3× median. Inspect sources and locations.':'No days above 3× median.']]);
+  table(review,['Check','Last checked','Next action'],[['Fragomen & HandOff traffic','2026-12-15','GA4 in Testing. No IP rules at review. Verify corporate ranges and the HandOff browser marker before activation.'],['Form starts','Unverified','Validate same-session steps in GA4.'],['Campaign tags',A.tagChecks?A.checkedAt?.slice(0,10):'Unavailable','Compare source links against campaign names.'],['Unusual days',A.checkedAt?.slice(0,10),A.errors.ga4?'GA4 unavailable.':days.length<7?'Select at least seven observed days.':spikes.length?spikes.length+' days above 3× median. Inspect sources and locations.':'No unexplained days above 3× median.']]);
   if(spikes.length)review.append(node('p','Days to investigate · '+spikes.map(r=>r.date+' ('+r.sessions+')').join(', ')+'. High traffic alone does not identify bots.'));
 }
 function localTime(s){return s?new Date(s).toLocaleString('en-US',{timeZone:'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'})+' PT':'Unavailable'}
@@ -605,7 +630,7 @@ function show(data){
     if(r.sourceChecks?.gsc&&!r.errors?.gsc&&!r.gscThrough)warnings.push(label+' · No finalized search data');
     if(r.gscFrom&&r.gscFrom>r.start)warnings.push(label+' · Search begins '+dateText(r.gscFrom));
     if(r.gscThrough&&r.gscThrough<r.end)warnings.push(label+' · Search through '+dateText(r.gscThrough));
-    for(const key of Object.keys(r.errors||{}))warnings.push(label+' · '+(key==='ga4'?'GA4':'Search Console')+' unavailable');
+    for(const key of Object.keys(r.errors||{}))warnings.push(label+' · '+(key==='ga4'?'GA4':key==='quality'?'Quality checks':'Search Console')+' unavailable');
   }
   const reports=[A,B].filter(Boolean);
   const failed=reports.some(r=>r.refreshFailed||Object.keys(r.errors||{}).length);

@@ -132,13 +132,28 @@ async function leads(c,query){
  c.coverage=c.end<START?'unmeasured':c.start<FULL?'partial':'full';c.funnelAvailable=false;
  c.rateBasis='Regional rates use Get Started page sessions. Channel and device rates use website sessions.';
 }
+// Return aggregates only. An outlier or location is never sufficient for exclusion.
+async function quality(c,query){
+ const [geo,medium]=await query([
+  spec(['city','region'],['sessions','engagedSessions'],cond('country','United States'),regex('city','Ashburn|Cupertino|Palo Alto|Garner|Council Bluffs')),
+  spec(['sessionMedium',campaign],undefined,regex('sessionMedium','(?i)(email|e-mail|qr|partner)'))
+ ]);
+ c.watch=geo.map(([[city,region],[visits,engaged]])=>({city:label(city+', '+region),visits,engaged})).sort((a,b)=>b.visits-a.visits);
+ c.tagChecks=['email','partner','qr'].map(type=>{
+  const hits=medium.filter(([[m]])=>m.toLowerCase().replace('e-mail','email')===type);
+  const sum=rows=>rows.reduce((s,[,[n]])=>s+n,0);
+  return {type,total:sum(hits),missing:sum(hits.filter(([[,name]])=>!name.trim()||/^\(.*\)$/.test(name)))};
+ });
+}
 async function health(c,query){
  const [days,all,direct,unnamed]=await query([spec(['date']),spec([]),spec([],undefined,cond(channel,'Direct')),spec([source],undefined,not(named))]);
  const ratio=count=>({count,share:total(all)?count/total(all):null});
  c.daily=days.map(([[d],[sessions]])=>({date:iso(d),sessions})).filter(r=>r.sessions).sort((a,b)=>a.date.localeCompare(b.date));
  c.ga4From=c.daily[0]?.date??null;c.ga4Through=c.daily.at(-1)?.date??null;
+ c.reportedSessions=total(all);
  c.direct=ratio(total(direct));c.untagged=ratio(unnamed.reduce((a,[,[n]])=>a+n,0));
- c.untaggedSources=list(unnamed).slice(0,20);c.untaggedDefinition='Sessions without a named campaign include direct, referral and organic traffic. This alone does not establish a missing UTM.';
+ c.untaggedSources=list(unnamed).filter(r=>['fragomen.com / referral','click.fragomen.com / referral'].includes(r.name));c.untaggedDefinition='Sessions without a named campaign include direct, referral and organic traffic. This alone does not establish a missing UTM.';
+ try{await quality(c,query)}catch{c.errors.quality='Quality checks unavailable.'}
 }
 async function search(c,tab,env){
  const {post}=env.google;

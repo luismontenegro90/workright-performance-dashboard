@@ -45,3 +45,30 @@ assert.equal(calls,before);
 await read('&site=UK');
 assert(calls>before);
 console.log('Verified filters, partial failures, reviewed queries and cache isolation');
+
+globalThis.fetch=async(url,{body})=>{
+  if(url.includes('oauth2'))return Response.json({access_token:'stub',expires_in:3600});
+  const {requests}=JSON.parse(body);
+  if(!requests)return Response.json({rows:[]});
+  return Response.json({reports:requests.map(q=>{
+    const row=(ds,ms)=>({dimensionValues:ds.map(value=>({value})),metricValues:ms.map(n=>({value:String(n)}))});
+    const byDim={city:[row(['Ashburn','Virginia'],[84,12])],sessionMedium:[row(['email','test'],[18]),row(['qr','(not set)'],[2])],sessionSourceMedium:[row(['private / referral'],[3]),row(['fragomen.com / referral'],[7])],date:[row(['20261124'],[1299])]};
+    return {rows:byDim[q.dimensions[0]?.name]??[row([],[1299])]};
+  })});
+};
+const qc=await readHealth('2026-11-24');
+async function readHealth(start){
+ return (await (await period(new Request('https://example.org/api/period?tab=health&start='+start+'&end=2026-11-30&compareMode=off'),config)).json()).current;
+}
+assert.equal(qc.reportedSessions,1299);
+assert.equal(qc.watch[0].visits,84);
+assert.deepEqual(qc.tagChecks.map(v=>[v.total,v.missing]),[[18,0],[0,0],[2,2]]);
+assert.deepEqual(qc.untaggedSources,[{name:'fragomen.com / referral',current:7}]);
+const okFetch=globalThis.fetch;
+globalThis.fetch=async(url,options)=>{
+ if(options.body.includes('"city"'))throw Error('optional report failed');
+ return okFetch(url,options);
+};
+const degraded=await readHealth('2026-11-23');
+assert.equal(degraded.reportedSessions,1299);
+assert(degraded.errors.quality&&!degraded.errors.ga4);
