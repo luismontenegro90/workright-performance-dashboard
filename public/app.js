@@ -688,8 +688,6 @@ for(const k of ['period','compareMode','country','device','site'])$(k).onchange=
 for(const k of dateIds)$(k).required=true;
 addEventListener('hashchange',()=>{if(selection)navigate()});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&selection&&expires(cache.get(requestKey(tab))||{current:{expiresAt:0}})<=Date.now())load()});
-$('present').onclick=()=>{$('present').textContent=document.body.classList.toggle('present')?'Exit presentation':'Present'};
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&document.body.classList.contains('present'))$('present').click()});
 $('pdf').onclick=()=>window.print();
 addEventListener('beforeprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(true)));
 addEventListener('afterprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(false)));
