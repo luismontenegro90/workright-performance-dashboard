@@ -1,0 +1,696 @@
+'use strict';
+const mount=document.documentElement.dataset.mount;
+const $=id=>document.getElementById(id);
+const root=$('report'), dialog=document.querySelector('dialog');
+function node(tag,text,cls){
+  const e=document.createElement(tag);
+  if(text!=null)e.textContent=text;
+  if(cls)e.className=cls;
+  return e;
+}
+function button(text,fn){const b=node('button',text);b.type='button';b.onclick=fn;return b}
+function svg(tag,attrs){
+  const e=document.createElementNS('http://www.w3.org/2000/svg',tag);
+  for(const [k,v] of Object.entries(attrs))e.setAttribute(k,v);
+  return e;
+}
+const tabs={
+  overview:['Executive overview','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'],
+  traffic:['Traffic & Channels','M2 18l6-8 5 4 8-10 M15 4h6v6'],
+  content:['Content','M4 2h11l5 5v15H4z M8 11h8 M8 15h8 M8 7h3'],
+  leads:['Leads & Campaigns','M2 4h20l-8 10v5l-4 2v-7z'],
+  health:['Data Health','M1 12h6l3-8 4 16 3-8h6']
+};
+for(const [key,[name,path]] of Object.entries(tabs)){
+  const a=node('a',name),icon=svg('svg',{viewBox:'0 0 24 24','aria-hidden':true});
+  icon.append(svg('path',{d:path,fill:'none',stroke:'currentColor','stroke-width':1.8}));
+  a.href='#'+key;a.prepend(icon);document.querySelector('nav').append(a);
+}
+const iso=d=>d.toISOString().slice(0,10);
+const shift=(s,n)=>iso(new Date(Date.parse(s)+86400000*n));
+const days=(a,b)=>Math.round((Date.parse(b)-Date.parse(a))/86400000)+1;
+const dateText=s=>new Date(s).toLocaleDateString('en-US',{timeZone:'UTC',month:'short',day:'numeric',year:'numeric'});
+function calendarShift(s,months){
+  const d=new Date(s),day=d.getUTCDate();
+  d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()+months);
+  const last=new Date(d);last.setUTCMonth(last.getUTCMonth()+1,0);
+  d.setUTCDate(Math.min(day,last.getUTCDate()));return iso(d);
+}
+function pacificDate(){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  return ['year','month','day'].map(k=>parts.find(p=>p.type===k).value).join('-');
+}
+const initial=new URLSearchParams(location.search);
+const dateIds=['start','end','compareStart','compareEnd'];
+for(const id of ['period','compareMode','site','device',...dateIds]){
+  if(initial.has(id)){
+    const old=$(id).value;$(id).value=initial.get(id);if(!$(id).value)$(id).value=old;
+  }
+}
+if(initial.get('country'))$('country').add(new Option(initial.get('country'),initial.get('country'),true,true));
+function setDates(){
+  const today=pacificDate(),last=shift(today,-1),period=$('period').value,mode=$('compareMode').value;
+  for(const id of dateIds)$(id).max=last;
+  let a=$('start').value||shift(last,-27),b=$('end').value||last;
+  if(period!=='custom'){
+    b=last;
+    if(period==='month'){b=shift(today.slice(0,8)+'01',-1);a=b.slice(0,8)+'01'}
+    else if(period==='ytd')a=today.slice(0,4)+'-01-01';
+    else if(period.endsWith('m'))a=calendarShift(today,-parseInt(period));
+    else a=shift(today,-Number(period));
+  }
+  $('start').value=a;$('end').value=b;
+  let c=shift(a,-days(a,b)),d=shift(a,-1);
+  if(mode==='month'||(period==='month'&&mode==='previous')){
+    d=shift(a.slice(0,8)+'01',-1);c=d.slice(0,8)+'01';
+  }else if(mode==='year'){c=calendarShift(a,-12);d=calendarShift(b,-12)}
+  if(mode!=='custom'||!$('compareStart').value||!$('compareEnd').value){$('compareStart').value=c;$('compareEnd').value=d}
+  $('primaryDates').hidden=period!=='custom';$('secondaryDates').hidden=mode!=='custom';
+  $('apply').hidden=period!=='custom'&&mode!=='custom';
+}
+let A,B,tab,selection,seq=0,timer,warmTimer;
+const fmt=(n,places=1)=>Number.isFinite(n)?n.toLocaleString('en-US',{maximumFractionDigits:places}):'—';
+const value=(n,unit='')=>Number.isFinite(n)?fmt(unit==='%'?100*n:n,unit==='%'?2:1)+unit:'—';
+const lengthOf=r=>days(r.start,r.end);
+const different=()=>B&&lengthOf(A)!==lengthOf(B);
+function delta(a,b,unit='',inverse=false){
+  if(!Number.isFinite(a)||!Number.isFinite(b))return node('span','—','flat');
+  const n=a-b,absolute=!b||unit==='%'||unit==='s'||unit==='pos';
+  const amount=Math.abs(unit==='%'?100*n:absolute?n:n/b*100);
+  const text=n?(n>0?'↑ ':'↓ ')+(amount<.005?'<0.01':fmt(amount,2))+(unit==='%'?' pp':absolute?(unit==='s'?'s':''):'%'):'→ 0';
+  const badge=node('span',text,'delta '+(!n?'flat':(n>0)!==inverse?'up':'down'));
+  badge.title='From '+value(b,unit==='pos'?'':unit)+' to '+value(a,unit==='pos'?'':unit);
+  return badge;
+}
+const viewState=new Map();
+const channelIcon='M3 6h18M6 12h12M9 18h6';
+const searchIcon='M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6';
+const segmentIcons={
+  Visitors:'M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M18 4q5 3 0 6M20 14q3 2 2 6',
+  Visits:'M3 3l7 18 3-8 8-3zM14 14l7 7',
+  Pageviews:'M2 12Q12-4 22 12Q12 28 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  Channels:channelIcon,Channel:channelIcon,
+  Sources:'M9 3h6v6H9zM12 9v4M5 16v-3h14v3M2 16h6v5H2zM16 16h6v5h-6z',
+  Campaigns:'M3 8h5l12-5v16L8 14H3zM8 8v6M5 14l2 7h4l-2-6',
+  Map:'M2 5l7-3 6 3 7-3v17l-7 3-6-3-7 3zM9 2v17M15 5v17',
+  Countries:'M5 22V3q4-2 8 0t8 0v10q-4 2-8 0t-8 0',
+  Regions:'M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0ZM15 10a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
+  Cities:'M2 21h20M4 21V3h10v18M14 10h6v11M8 7h2M8 11h2M8 15h2',
+  'Both sources':'M3 6h4l6 6-6 6H3M13 12h8m-4-4 4 4-4 4',
+  'fragomen.com':'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM2 12h20M12 2q-9 10 0 20 9-10 0-20',
+  'click.fragomen.com':'M10 14l4-4M8 10l-4 4a4 4 0 0 0 6 6l4-4M10 8l4-4a4 4 0 0 1 6 6l-4 4',
+  'All terms':searchIcon,'Organic search':searchIcon,
+  Branded:'M3 3h9l10 10-9 9L3 12zM8 8h.1',
+  'Non-branded':'M3 3l18 18M8 3h4l10 10-3 3M3 8v4l10 10 3-3',
+  'AI assistants':'M10 4q1 9 9 9-8 1-9 9-1-8-8-9 7-1 8-9ZM19 2v6M16 5h6',
+  Device:'M12 17H2V4h18v3M8 17v4M5 21h6M15 10h7v11h-7z'
+};
+function switcher(box,items,render,initialIndex=0){
+  const bar=node('div',null,'row seg'),area=node('div');
+  box.append(bar,area);
+  const id=tab+':'+box.querySelector('h2').textContent+':'+box.querySelectorAll('.seg').length;
+  function select(name){
+    viewState.set(id,name);
+    [...bar.children].forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===name)));
+    area.replaceChildren();render(area,name);
+  }
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label',box.querySelector('h2').textContent);
+  items.forEach(item=>{
+    const control=button(item,()=>select(item));
+    const icon=svg('svg',{viewBox:'0 0 24 24','aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round'});
+    icon.append(svg('path',{d:segmentIcons[item]||channelIcon}));
+    control.prepend(icon);bar.append(control);
+  });
+  select(items.includes(viewState.get(id))?viewState.get(id):items[initialIndex]);
+}
+let restore;
+dialog.setAttribute('aria-label','Expanded panel');
+dialog.onclose=()=>{restore?.();restore=null};
+$('close').onclick=()=>dialog.close();
+function panel(title,cls='',parent=root){
+  const card=node('article',null,cls),head=node('div',null,'row cardhead');
+  head.append(node('h2',title));
+  const expand=button('⛶',()=>{
+    const marker=document.createComment('panel');
+    card.replaceWith(marker);$('expanded').append(card);expand.hidden=true;
+    restore=()=>{marker.replaceWith(card);expand.hidden=false;if(document.activeElement===document.body)expand.focus({preventScroll:true})};
+    dialog.showModal();
+  });
+  expand.className='end';expand.setAttribute('aria-label','Expand '+title);head.append(expand);card.append(head);parent.append(card);
+  return card;
+}
+function csv(title,headers,rows){
+  const cell=v=>{
+    let text=String(v??'');
+    if(typeof v==='string'&&/^[\s]*[=+@-]/.test(text))text="'"+text;
+    return '"'+text.replaceAll('"','""')+'"';
+  };
+  const body=[headers,...rows].map(row=>row.map(cell).join(',')).join('\r\n');
+  const a=node('a');a.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+A.start+'.csv';
+  a.href=URL.createObjectURL(new Blob(['\ufeff',body],{type:'text/csv;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
+}
+function table(box,headers,rows,{limit=10,bars=false,search=false,empty='No records for these dates.'}={}){
+  const tools=node('div',null,'row table-tools'),wrap=node('div',null,'wrap'),t=node('table'),head=t.createTHead().insertRow(),body=t.createTBody(),pager=node('div',null,'row pagination');
+  const title=box.closest('article')?.querySelector('h2')?.textContent||'Report';
+  t.setAttribute('aria-label',title+' · '+headers[0]);
+  const fullHeaders=headers.map((h,i)=>['Prior','Change'].includes(h)&&i>1&&headers.length>8?
+    headers[i-(h==='Change'&&headers[i-1]==='Prior'?2:1)]+' · '+h:h);
+  const compactSort=node('select');
+  compactSort.setAttribute('aria-label','Sort '+title);
+  compactSort.add(new Option('Sort by…',''));
+  fullHeaders.forEach((h,i)=>compactSort.add(new Option(h,i)));
+  const direction=button('↓',()=>head.cells[sort].firstChild.click());
+  direction.disabled=true;direction.setAttribute('aria-label','Reverse sort order');
+  compactSort.onchange=()=>{if(compactSort.value!=='')head.cells[Number(compactSort.value)].firstChild.click()};
+  const sorting=node('div',null,'compact-sort');
+  sorting.append(compactSort,direction);
+  const text=x=>x instanceof Node?[...x.childNodes].map(v=>v.textContent).join(' · '):x;
+  const raw=x=>x instanceof Node&&x.dataset.sort!==undefined?Number(x.dataset.sort):text(x);
+  let list=rows.slice(),page=0,sort=-1,order=1,printAll=false;
+  function draw(){
+    body.replaceChildren();pager.replaceChildren();
+    const max=Math.max(0,...list.map(r=>Number(raw(r[1]))||0));
+    const visible=printAll?list:list.slice(page*limit,(page+1)*limit);
+    if(!visible.length){const td=body.insertRow().insertCell();td.colSpan=headers.length;td.textContent=empty}
+    for(const row of visible){
+      const tr=body.insertRow();
+      row.forEach((item,i)=>{
+        const td=tr.insertCell();
+        td.dataset.label=fullHeaders[i];
+        if(['Covered','Tracked'].includes(item))td.className='up';
+        if(['Before tracking','Partial','Unverified'].includes(item))td.className='warn';
+        if(item==='Connection error')td.className='down';
+        if(item instanceof Node)td.append(item);
+        else td.textContent=typeof item==='number'?fmt(item):item??'—';
+        if(i===0&&bars&&max>0){
+          const bar=node('i',null,'meter');bar.style.width=100*(Number(raw(row[1]))||0)/max+'%';td.append(bar);
+        }
+      });
+    }
+    if(list.length>limit){
+      const prev=button('Previous',()=>{page--;draw()}),next=button('Next',()=>{page++;draw()});
+      prev.disabled=page===0;next.disabled=(page+1)*limit>=list.length;
+      pager.append(node('small',(page*limit+1)+'–'+Math.min((page+1)*limit,list.length)+' of '+list.length),prev,next);
+    }
+  }
+  function reorder(){
+    if(sort>=0)list.sort((x,y)=>{
+      const a=raw(x[sort]),b=raw(y[sort]);
+      return order*(typeof a==='number'&&typeof b==='number'?a-b:String(a).localeCompare(String(b),'en',{numeric:true}));
+    });
+    page=0;draw();
+  }
+  headers.forEach((name,i)=>{
+    const th=node('th');th.scope='col';
+    th.append(button(name,()=>{
+      order=sort===i?-order:i===0?1:-1;sort=i;
+      for(const h of head.cells)h.removeAttribute('aria-sort');
+      th.setAttribute('aria-sort',order===1?'ascending':'descending');
+      compactSort.value=String(sort);direction.disabled=false;direction.textContent=order===1?'↑':'↓';reorder();
+    }));head.append(th);
+  });
+  if(search){
+    const input=node('input');input.type='search';input.placeholder='Search '+headers[0].toLowerCase().replace(' / ',' or ');input.setAttribute('aria-label',input.placeholder);
+    input.oninput=()=>{list=rows.filter(r=>r.some(x=>String(text(x)).toLowerCase().includes(input.value.toLowerCase())));reorder()};tools.append(input);
+  }
+  const download=button('CSV ↓',()=>csv(title,fullHeaders,list.map(r=>r.map(text))));
+  download.className='end';download.setAttribute('aria-label','Download '+title+' CSV');tools.append(download);
+  wrap.append(t);box.append(tools,sorting,wrap,pager);
+  const sizeTable=()=>{
+    const tableWidth=wrap.clientWidth||wrap.closest('article')?.clientWidth;
+    if(!tableWidth)return;
+    const limit=headers.length>9?1130:headers.length>6?820:headers.length>=5?(headers.includes('Checked PT')?540:480):headers.includes('Next action')?640:340;
+    const compact=tableWidth<limit;
+    wrap.classList.toggle('stacked',compact);
+    sorting.classList.toggle('active',compact&&rows.length>1);
+  };
+  const observer=new ResizeObserver(sizeTable);observer.observe(wrap);
+  if(box.tagName==='DETAILS')box.addEventListener('toggle',sizeTable);
+  t.printRows=all=>{printAll=all;draw()};draw();
+}
+function join(a=[],b=[],key='name'){
+  const get=typeof key==='function'?key:r=>r[key];
+  const one=new Map(a.map(r=>[get(r),r])),two=new Map(b.map(r=>[get(r),r]));
+  return [...new Set([...one.keys(),...two.keys()])].map(k=>[k,one.get(k),two.get(k)]);
+}
+function numberCell(n,unit=''){
+  const cell=node('span',value(n,unit));if(Number.isFinite(n))cell.dataset.sort=n;return cell;
+}
+function comparison(box,label,metric,rows,opts={}){
+  const avg=different()&&opts.additive!==false;
+  const headers=[label,metric,...(B?['Prior','Change']:[]),...(avg?['Per day','Prior / day']:[])];
+  table(box,headers,rows.map(([name,a,b])=>[name,a,...(B?[b,opts.covered&&!opts.covered(name)?'Partial':delta(a,b)]:[]),...(avg?[a==null?null:fmt(a/lengthOf(A),2),b==null?null:fmt(b/lengthOf(B),2)]:[])]),{bars:true,...opts});
+}
+function ranked(box,key,metric='Visits',opts={}){
+  comparison(box,opts.label||'Source',metric,join(A[key],B?.[key]).map(([name,a,b])=>[name,a?.current??null,b?.current??null]),opts);
+}
+function kpi(box,a,b,unit='',additive=false,valid=true){
+  box.append(node('strong',value(a,unit),'value'));
+  if(B){const line=node('div',null,'row');line.append(valid?delta(a,b,unit):node('small','Partial coverage','warn'),node('small','Prior '+value(b,unit)));box.append(line)}
+  if(different()&&valid&&additive&&a!=null&&b!=null)box.append(node('small',fmt(a/lengthOf(A),2)+' vs. '+fmt(b/lengthOf(B),2)+' per day','sub'));
+}
+function buckets(r,items,metric,grain,zeroSince){
+  const bins=new Map();
+  function key(day){
+    if(grain==='month')return day.slice(0,8)+'01';
+    if(grain==='week')return shift(day,-((new Date(day).getUTCDay()+6)%7));
+    return day;
+  }
+  for(let day=r.start;day<=r.end;day=shift(day,1)){
+    const k=key(day);
+    if(!bins.has(k))bins.set(k,{start:day,end:day,n:null});
+    const bin=bins.get(k);bin.end=day;
+    if(zeroSince&&day>=zeroSince)bin.n=0;
+  }
+  for(const row of items||[]){
+    const bin=bins.get(key(row.date));
+    if(bin&&Number.isFinite(row[metric]))bin.n=(bin.n||0)+row[metric];
+  }
+  return [...bins.values()].map(b=>[b.start+(b.end===b.start?'':' – '+b.end),b.n]);
+}
+function grain(r){return r.granularity||(lengthOf(r)>180?'month':lengthOf(r)>90?'week':'day')}
+function windowReport(){return A}
+function priorReport(){return B}
+function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(),priorOnly=false){
+  if(B&&grain(A)!==grain(B)){
+    box.append(node('p','Different time scales · Read each trend separately.','sep'));
+    chart(box,label,source,metric,zeroSince,A,null);
+    chart(box,label,source,metric,zeroSince,B,null,true);
+    return;
+  }
+  const data=[A,...(B?[B]:[])].map(r=>buckets(r,source(r),metric,grain(r),zeroSince));
+  const len=Math.max(...data.map(s=>s.length)),max=Math.max(1,...data.flat().map(v=>v[1]||0));
+  const legend=node('div',null,'row legend'),plot=node('div',null,'chart'),readout=node('div',null,'readout');
+  const graph=svg('svg',{viewBox:'0 0 720 238',tabindex:0,role:'group','aria-label':label+'. Use left and right arrows to inspect values.'});
+  let width=720;
+  const x=i=>48+(width-68)*i/Math.max(1,len-1),y=n=>202-184*n/max;
+  const seriesGroups=[];
+  function caption(px,py,text,anchor='end'){const e=svg('text',{x:px,y:py,'text-anchor':anchor});e.textContent=text;graph.append(e)}
+  const shown=data.map(()=>true);
+  data.forEach((series,j)=>{
+    const g=svg('g',{}),color=j||priorOnly?'#a0b5c6':'#69dcfa';
+    seriesGroups.push({g,series,color,j});
+    const btn=button((j||priorOnly?'Comparison':'Current')+' · '+grain(j?B:A),()=>{
+      if(shown[j]&&shown.filter(Boolean).length===1)return;
+      shown[j]=!shown[j];btn.setAttribute('aria-pressed',String(shown[j]));g.style.display=shown[j]?'':'none';inspect(index);
+    });
+    if(data.length===1){btn.disabled=true}
+    btn.className='key'+(j||priorOnly?' prior':'');btn.setAttribute('aria-pressed','true');legend.append(btn);
+  });
+  const cursor=svg('line',{y1:12,y2:202,'stroke-dasharray':'3 3'});graph.append(cursor);
+  let index=0;
+  function inspect(i){
+    index=Math.max(0,Math.min(len-1,i));cursor.setAttribute('x1',x(index));cursor.setAttribute('x2',x(index));
+    readout.replaceChildren();
+    data.forEach((s,j)=>{if(shown[j]&&s[index])readout.append(node('span',s[index][0]+' · '+fmt(s[index][1])+' '+label.toLowerCase(),'key'+(j||priorOnly?' prior':'')))});
+    if(B&&shown.every(Boolean)&&grain(A)===grain(B)&&(!zeroSince||B.start>=zeroSince))readout.append(delta(data[0][index]?.[1],data[1][index]?.[1]));
+  }
+  readout.classList.add('row');readout.setAttribute('aria-live','polite');
+  graph.onpointermove=e=>{const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(graph.getScreenCTM().inverse());inspect(Math.round((pt.x-48)/(width-68)*(len-1)))};
+  graph.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();inspect(index+(e.key==='ArrowLeft'?-1:1))}};
+  index=data[0].length-1;
+  function renderPlot(){
+    if(!plot.clientWidth)return;
+    width=Math.max(240,Math.min(1120,plot.clientWidth));
+    graph.setAttribute('viewBox','0 0 '+width+' 238');
+    graph.replaceChildren();
+    for(const tick of new Set([0,Math.floor(max/2),max])){
+      graph.append(svg('line',{x1:48,x2:width-20,y1:y(tick),y2:y(tick)}));
+      caption(40,y(tick)+4,fmt(tick));
+    }
+    const ticks=width<410?[0,len-1]:[0,Math.floor((len-1)/2),len-1];
+    for(const i of new Set(ticks)){
+      const stamp=(data[0][i]?.[0]||data[1]?.[i]?.[0]||'').slice(0,10);
+      if(stamp)caption(x(i),228,dateText(stamp).split(',')[0],i===0?'start':i===len-1?'end':'middle');
+    }
+    for(const {g,series,color,j} of seriesGroups){
+      g.replaceChildren();
+    let d='',pen=false;
+    series.forEach(([,n],i)=>{
+      if(n==null){pen=false;return}
+      d+=(pen?'L':'M')+x(i)+' '+y(n)+' ';pen=true;
+      if(len<45||series[i-1]?.[1]==null)g.append(svg('circle',{cx:x(i),cy:y(n),r:3,fill:color}));
+    });
+    g.append(svg('path',{d,stroke:color,'stroke-width':2,'stroke-dasharray':j||priorOnly?'6 5':'none',fill:'none','vector-effect':'non-scaling-stroke'}));graph.append(g);
+
+    }
+    graph.append(cursor);inspect(index);
+  }
+  plot.append(graph,readout);box.append(legend,plot);
+  const resize=new ResizeObserver(renderPlot);resize.observe(plot);
+  if(!data.some(series=>series.some(([,n])=>n!=null))){
+    legend.hidden=true;plot.hidden=true;
+    box.append(node('p','No measured values for these dates.','empty'));
+  }
+  if(!plot.hidden&&data.some(s=>s.some(([,n])=>n==null)))plot.append(node('small','Gaps indicate dates without measurement. Zero values are shown on the baseline.','sub'));
+  const details=node('details');details.append(node('summary','Exact values & CSV'));box.append(details);
+  table(details,['Date',label,...(B?['Comparison date','Prior']:[])],Array.from({length:len},(_,i)=>[...(data[0][i]||['—',null]),...(B?data[1][i]||['—',null]:[])]));
+}
+const markets={US:'🇺🇸 United States',UK:'🇬🇧 United Kingdom',AU:'🇦🇺 Australia'};
+function tracking(box){
+  const begins='2026-12-10';
+  box.append(node('p',A.end<begins?'Tracking began after this period.':(A.start<'2026-12-11'||B?.start<'2026-12-11'?'Partial coverage · ':'')+'Marketo submission attempts since Dec 10, 2026. Launch tests excluded.','sep'));
+}
+function actions(box){
+  comparison(box,'Action','Events',join(A.actions,B?.actions).map(([k,a,b])=>{
+    const name=node('span',k);
+    name.dataset.since=(a||b).since;name.append(node('small','Since '+(a||b).since,'sub'));
+    return [name,a?.count,b?.count];
+  }),{additive:false,covered:name=>A.start>name.dataset.since&&B.start>name.dataset.since});
+  box.append(node('small','Launch windows may include tests. A dash means no measurement.','sub'));
+}
+function overview(){
+  const hero=panel('Audience','wide hero');
+  switcher(hero,['Visitors','Visits','Pageviews'],(area,label)=>{
+    const metric={Visitors:'users',Visits:'sessions',Pageviews:'views'}[label];
+    kpi(area,A.current?.[metric],B?.current?.[metric],'',metric!=='users');
+    chart(area,label,r=>r.daily,metric);
+  });
+  const search=panel('Non-branded search clicks','third');
+  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start));
+  const pairs=[['Selected',A.nonBranded?.current],...(B?[['Comparison',B.nonBranded?.current]]:[])];
+  const max=Math.max(1,...pairs.map(r=>r[1]||0));
+  for(const [i,[name,n]] of pairs.entries()){
+    search.append(node('small',name+' · '+fmt(n),'sub'));
+    const bar=node('i',null,'meter'+(i?' priorbar':''));bar.style.width=100*(n||0)/max+'%';search.append(bar);
+  }
+  search.append(node('small','Reported terms excluding Fragomen and WorkRight. Finalized through '+(A.gscThrough||'unavailable')+'.','sep sub'));
+  const ai=panel('AI assistant visits','third');
+  kpi(ai,A.ai?.current,B?.ai?.current,'',true);ranked(ai,'aiSources','Visits',{limit:3});
+  const summary=node('div',null,'insight');
+  const peak=[...(A.daily||[])].sort((a,b)=>b.users-a.users)[0];
+  if(peak)summary.append(node('p','Peak '+grain(A)+' · '+fmt(peak.users)+' visitors during the '+grain(A)+' starting '+dateText(peak.date<A.start?A.start:peak.date)+'.'));
+  const leader=A.topCampaigns?.[0];
+  if(leader)summary.append(node('p',leader.name+' led named campaigns with '+fmt(leader.current)+' visits.'));
+  if(A.getStarted?.count!=null)summary.append(node('p',fmt(A.getStarted.count)+' Get Started attempts recorded since '+dateText(A.start>A.trackingStart?A.start:A.trackingStart)+'.'));
+  if(summary.children.length){summary.prepend(node('h2','Highlights'));root.append(summary)}
+  const forms=panel('Get Started by market','half');
+  comparison(forms,'Market','Attempts',join(A.getStarted?.regions,B?.getStarted?.regions,'market').map(([m,a,b])=>[markets[m],a?.count,b?.count]),{additive:false,covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});tracking(forms);
+  actions(panel('Key website actions','half'));
+  const campaigns=panel('Top campaigns by visits');
+  function count(r,k){return !r||r.end<r.trackingStart||r.errors.ga4?null:r.campaigns?.filter(v=>v.campaign===k).reduce((n,v)=>n+v.count,0)}
+  table(campaigns,['Campaign','Visits',...(B?['Prior visits','Change']:[]),'Attempts',...(B?['Prior attempts']:[])],join(A.topCampaigns,B?.topCampaigns).map(([k,a,b])=>[k,a?.current,...(B?[b?.current,delta(a?.current,b?.current)]:[]),count(A,k),...(B?[count(B,k)]:[])]),{bars:true,limit:5});
+}
+function segment(box,title,options,draw){
+  const label=node('label',title),select=node('select'),area=node('div');
+  const id=tab+'-'+title;
+  for(const opt of options)select.add(new Option(opt,opt));
+  if(options.includes(viewState.get(id)))select.value=viewState.get(id);
+  label.append(select);box.append(label,area);
+  select.onchange=()=>{viewState.set(id,select.value);area.replaceChildren();draw(area,select.value)};select.onchange();
+}
+const mapData=fetch(mount+'/map.json').then(res=>res.json()).catch(()=>[]);
+const countryCodes=new Map();
+const formatter=new Intl.DisplayNames(['en'],{type:'region'});
+for(const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ')for(const d of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'){
+  const code=c+d,name=formatter.of(code);if(name!==code&&!countryCodes.has(name))countryCodes.set(name,code);
+}
+for(const [name,code] of Object.entries({'United Kingdom':'GB','United States':'US',Russia:'RU',France:'FR',Germany:'DE',Palestine:'PS',Türkiye:'TR','Hong Kong':'HK',Macao:'MO',Serbia:'RS'}))countryCodes.set(name,code);
+function flag(name){const code=countryCodes.get(name);return code?Array.from(code,c=>String.fromCodePoint(c.charCodeAt(0)+127397)).join('')+' ':''}
+async function world(area){
+  const shapes=await mapData;
+  if(!area.isConnected)return;
+  if(!shapes.length){area.append(node('p','Map unavailable. Open Countries for exact values.'));return}
+  const colors=['#304354','#185e7d','#208fb4','#4bc7e6','#adf5ff'];
+  const maps=node('div',null,'grid');area.append(maps);
+  for(const [j,r] of [A,B].filter(Boolean).entries()){
+    const block=node('div',null,B?'half':''),graphic=svg('svg',{viewBox:'0 -105 720 455',class:'map',role:'group','aria-label':'Visits by country'});
+    const tip=node('p','Select a country or use the arrow keys.');
+    tip.setAttribute('aria-live','polite');
+    const regions=[];
+    const counts=new Map((r.countries||[]).map(row=>[row.name,row.current]));
+    block.append(node('small',j?'Comparison':'Selected'),graphic,tip);maps.append(block);
+    for(const [code,name,d] of shapes){
+      const region=/^[A-Z]{2}$/.test(code)?formatter.of(code):name;
+      const key=[region,name,code==='PS'?'Palestine':null,code==='TR'?'Türkiye':null].find(n=>counts.has(n))||region;
+      const n=counts.get(key),label=flag(key)+key+' · '+(n==null?'No reported visits':fmt(n)+' visits');
+      const shape=svg('path',{d,fill:colors[n>=1000?4:n>=100?3:n>=10?2:n?1:0],stroke:'#0b2130','stroke-width':.6,'aria-label':label});
+      shape.setAttribute('role','img');
+      if(n){shape.setAttribute('tabindex',regions.length?'-1':'0');regions.push(shape)}
+      shape.onfocus=shape.onpointerenter=shape.onclick=()=>tip.textContent=label;graphic.append(shape);
+    }
+    graphic.onkeydown=e=>{
+      const i=regions.indexOf(e.target);
+      if(i<0||!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))return;
+      e.preventDefault();
+      const next=regions[(i+(['ArrowRight','ArrowDown'].includes(e.key)?1:-1)+regions.length)%regions.length];
+      regions.forEach(path=>path.setAttribute('tabindex',path===next?'0':'-1'));next.focus();
+    };
+  }
+  const scale=node('div',null,'row sep');area.append(scale);
+  ['No data','1–9','10–99','100–999','1,000+'].forEach((text,i)=>{const item=node('span',text,'scale'),key=node('i');key.style.background=colors[i];item.prepend(key);scale.append(item)});
+}
+// Only infer zero when another channel confirms traffic for that filtered day.
+function dailyVisits(report,series,selection){
+  if(report.errors?.ga4||!Array.isArray(series))return [];
+  const totals=new Map();
+  for(const row of report.trend||[]){
+    if(Number.isFinite(row.current))totals.set(row.date,0);
+  }
+  for(const row of series){
+    if((selection==null||row.name===selection)&&Number.isFinite(row.current)){
+      totals.set(row.date,(totals.get(row.date)||0)+row.current);
+    }
+  }
+  return Array.from(totals,([date,current])=>({date,current}));
+}
+function traffic(){
+  const countries=[...new Set([...(A.availableCountries||[]),...(B?.availableCountries||[]),$('country').value].filter(Boolean))].sort();
+  const selected=$('country').value;$('country').replaceChildren(new Option('All countries',''));
+  countries.forEach(n=>$('country').add(new Option(flag(n)+n,n)));$('country').value=selected;
+  const channels=join(A.channels,B?.channels);
+  segment(panel('Visits by channel'),'Channel',['All channels',...channels.map(r=>r[0])],(area,key)=>{
+    const rows=r=>dailyVisits(r,r.trend,key==='All channels'?null:key);
+    chart(area,'Visits',rows,'current');
+  });
+  switcher(panel('Acquisition','half'),['Channels','Sources','Campaigns'],(area,key)=>ranked(area,{Channels:'channels',Sources:'sources',Campaigns:'topCampaigns'}[key],'Visits',{label:key}));
+  ranked(panel('Device use','half'),'devices','Visits',{label:'Device'});
+  const geo=panel('Visits by location');
+  switcher(geo,['Map','Countries','Regions','Cities'],(area,key)=>{
+    if(key==='Map'){world(area);return}
+    const prop=key.toLowerCase(),total=r=>r?.[prop]?.reduce((s,v)=>s+v.current,0);
+    table(area,[key,'Visits','Share',...(B?['Prior','Prior share','Change']:[])],join(A[prop],B?.[prop]).map(([name,a,b])=>[(key==='Countries'?flag(name):'')+name,a?.current,numberCell(a?.current/total(A),'%'),...(B?[b?.current,numberCell(b?.current/total(B),'%'),delta(a?.current,b?.current)]:[])]),{bars:true,search:true});
+  });
+  const ref=panel('Fragomen referrals');
+  switcher(ref,['Both sources','fragomen.com','click.fragomen.com'],(area,key)=>{
+    const source=r=>dailyVisits(r,r.referralTrend,key==='Both sources'?null:key);
+    chart(area,'Visits',source,'current');ranked(area,'referrals');
+  });
+  const query=panel('Google search queries');
+  query.append(node('p','Reviewed terms · All countries and devices · Finalized through '+(A.gscThrough||'unavailable')+(B?' vs. '+(B.gscThrough||'unavailable'):'')+'.'));
+  switcher(query,['All terms','Branded','Non-branded'],(area,key)=>{
+    const matches=join(A.queries,B?.queries,r=>r.term+'\n'+r.page).filter(([,a,b])=>key==='All terms'||/frag[ -]?omen|work[ -]?right/i.test((a||b).term)===(key==='Branded'));
+    const metrics=[['Clicks','clicks',''],['Impressions','impressions',''],['CTR','ctr','%'],['Position','position','pos']];
+    table(area,['Term / landing page',...metrics.flatMap(([label])=>B?[label,'Prior','Change']:[label])],matches.map(([,a,b])=>{
+      const r=a||b,name=node('span',r.term);name.append(node('small',r.page,'sub'));
+      return [name,...metrics.flatMap(([,field,u])=>{
+        const metric=item=>field==='ctr'?item?.clicks/item?.impressions:item?.[field];
+        const current=metric(a),prior=metric(b),unit=u==='pos'?'':u;
+        return [numberCell(current,unit),...(B?[numberCell(prior,unit),delta(current,prior,u,u==='pos')]:[])];
+      })];
+    }),{search:true,limit:10,empty:'No reviewed search terms match this selection.'});
+  });
+}
+function pathLink(path,title){
+  const a=node('a',title||path);a.href='https://www.fragomenworkright.com'+path;a.target='_blank';a.rel='noopener noreferrer';
+  if(title&&title!==path)a.append(node('small',path,'sub'));return a;
+}
+function content(){
+  const rows=join(A.pages,B?.pages,'path'),eligible=rows.filter(([,a,b])=>a?.sessions>=30&&(!B||b?.sessions>=30));
+  const top=[...rows].sort((x,y)=>(y[1]?.sessions||0)-(x[1]?.sessions||0))[0]?.[1];
+  const rate=[...eligible].sort((x,y)=>y[1].rate-x[1].rate)[0]?.[1];
+  const growth=([,a,b])=>a.sessions/b.sessions-1;
+  const rankedPages=B?[...eligible].sort((x,y)=>growth(y)-growth(x)):[];
+  for(const [title,page,score] of [['Most visited',top,fmt(top?.sessions)+' visits'],['Highest engagement',rate,value(rate?.rate,'%')],...(B?[['Fastest growth',rankedPages.find(r=>growth(r)>0)?.[1],rankedPages.length?value(growth(rankedPages[0]),'%'):'—']]:[])]){
+    const box=panel(title,B?'quarter':'third');if(page)box.append(node('strong',score,'value'),pathLink(page.path));else box.append(node('p','No qualifying page.'));
+  }
+  kpi(panel('Avg. engagement',B?'quarter':'third'),A.time,B?.time,'s');
+  const pages=panel('Page performance');
+  pages.append(node('p','Growth and engagement leaders require 30 visits per period. Categories are based on URL paths.'));
+  segment(pages,'Content type',['All content',...new Set(rows.map(([,a,b])=>(a||b).type))],(area,type)=>{
+    const filtered=rows.filter(([,a,b])=>type==='All content'||(a||b).type===type).sort((a,b)=>(b[1]?.sessions||0)-(a[1]?.sessions||0));
+    const labels=[['Visits','sessions',''],['Engaged visits','engaged',''],['Engagement rate','rate','%'],['Avg. time','time','s']];
+    table(area,['Page',...labels.flatMap(([n])=>B?[n,'Prior','Change']:[n])],filtered.map(([path,a,b])=>[pathLink(path,(a||b).title),...labels.flatMap(([,field,u])=>[numberCell(a?.[field],u),...(B?[numberCell(b?.[field],u),delta(a?.[field],b?.[field],u)]:[])])]),{bars:true,search:true});
+  });
+  if(B)comparison(panel('Largest traffic declines','half'),'Page','Visits',rankedPages.filter(r=>growth(r)<0).sort((a,b)=>(a[1].sessions-a[2].sessions)-(b[1].sessions-b[2].sessions)).slice(0,5).map(([path,a,b])=>[pathLink(path),a.sessions,b.sessions]));
+  comparison(panel('Content types',B?'half':''),'Type','Engaged visits',join(A.types,B?.types).map(([key,a,b])=>[key,a?.engaged,b?.engaged]));
+  switcher(panel('Search landing pages'),['Organic search','AI assistants'],(area,key)=>{
+    const items=r=>r?.landing?.filter(t=>t.channel===key);
+    comparison(area,'Entry page','Visits',join(items(A),items(B),'path').map(([path,a,b])=>[pathLink(path),a?.current,b?.current]));
+  });
+}
+function leads(){
+  for(const [key,name] of Object.entries(markets)){
+    const item=r=>r?.regions?.find(m=>m.market===key),box=panel(name,'third');
+    kpi(box,item(A)?.count,item(B)?.count,'',true,A.start>=A.firstFullDay&&(!B||B.start>=B.firstFullDay));
+    box.append(node('small',A.end<A.trackingStart?'Before tracking':A.start<A.firstFullDay?'Partial · since Dec 10':'Full tracking window','sub'));
+    const tests=item(A)?.tests;
+    if(tests)box.append(node('small',fmt(tests)+' QA '+(tests===1?'test':'tests')+' excluded','sub'));
+  }
+  const trend=panel('Get Started submissions');tracking(trend);
+  segment(trend,'Form market',['All markets','US','UK','AU'],(area,market)=>{
+    chart(area,'Attempts',r=>r.trend?.filter(t=>market==='All markets'||t.market===market),'count');
+    const campaigns=r=>market==='All markets'?r?.allCampaignPerformance:r?.campaignPerformance?.filter(v=>v.market===market);
+    area.append(node('h3',market==='All markets'?'All website visits by campaign':'Visits to the selected Get Started page'));
+    performanceTable(area,'Campaign',campaigns(A),campaigns(B),'campaign');
+    const records=r=>r?.campaigns?.filter(t=>t.count>0&&(market==='All markets'||t.market===market));
+    area.append(node('h3','Attribution by market'));
+    comparison(area,'Campaign · source / medium · market','Attempts',join(records(A),records(B),v=>[v.campaign,v.source,v.market].join(' · ')).map(([name,a,b])=>[name,a?.count,b?.count]),{additive:false,covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});
+  });
+  const groups=panel('Attempts per website visit');
+  groups.append(node('p','Rates require a full tracking window. A visitor may submit more than once.'));
+  switcher(groups,['Channel','Device'],(area,key)=>performanceTable(area,key,A['by'+key],B?.['by'+key],'name'));
+  actions(panel('Other website actions','half'));
+  const funnel=panel('Commercial funnel','half');
+  funnel.append(node('p','Pending validation · Verify ordered steps for the same user in one session before reporting completion rates.'),node('p','Website visit → Get Started view → Form start → Submission','sep'));
+}
+function performanceTable(area,label,one,two,key){
+  const rows=join(one,two,key).sort((a,b)=>(b[1]?.count||0)-(a[1]?.count||0));
+  table(area,[label,'Attempts','Visits','Rate',...(B?['Prior attempts','Prior visits','Prior rate','Rate change']:[])],rows.map(([name,a,b])=>[name,a?.count,a?.visits,numberCell(a?.submitRate,'%'),...(B?[b?.count,b?.visits,numberCell(b?.submitRate,'%'),delta(a?.submitRate,b?.submitRate,'%')]:[])]),{bars:true});
+}
+function health(){
+  const coverage=r=>['ga4','gsc'].map(key=>{
+    const first=r[key+'From'],last=r[key+'Through'];
+    return [key==='ga4'?'GA4':'Search Console',r.errors[key]?'Connection error':!first?'No rows':first>r.start||last<r.end?'Partial':'Covered',first,last,localTime(r.sourceChecks?.[key])];
+  });
+  for(const [i,r] of [A,B].filter(Boolean).entries()){
+    const box=panel(i?'Comparison coverage':'Selected coverage',B?'half':'');
+    table(box,['Source','Status','From','Through','Checked PT'],coverage(r));
+    box.append(node('p','Dates show the first and last observations returned in this window.','sep'));
+  }
+  const dates=panel('Tracking timeline');
+  const status=(r,since)=>r.end<since?'Before tracking':r.start<=since?'Partial':'Tracked';
+  table(dates,['Form or action','Tracking began','Selected',...(B?['Comparison']:[])],[['Webinar and newsletter','2026-11-25'],['Guide and assessment','2026-11-26'],...Object.entries(markets).map(([k,name])=>[name+' · '+(k==='US'?'3481':'3586'),'2026-12-10'])].map(([n,s])=>[n,s,status(A,s),...(B?[status(B,s)]:[])]));
+  dates.append(node('p','Get Started · Production checks on December 10 and 14. First full day December 11, 2026.','sep'));
+  const checks=panel('Traffic quality');
+  comparison(checks,'Source','Sessions',[['Direct',A.direct?.count,B?.direct?.count],['No named campaign',A.untagged?.count,B?.untagged?.count]]);
+  checks.append(node('p',A.untaggedDefinition));
+  checks.append(node('h3','Website visits over time'));
+  chart(checks,'Sessions',r=>r.daily,'sessions');
+  const days=(A.daily||[]).map(r=>r.sessions).sort((a,b)=>a-b),median=days[Math.floor(days.length/2)];
+  const spikes=(A.daily||[]).filter(r=>days.length>=7&&r.sessions>3*median);
+  const review=panel('Checks requiring evidence','checks');
+  table(review,['Check','Last checked','Next action'],[['Fragomen & HandOff traffic','Unverified','Test both internal traffic rules.'],['Form starts','Unverified','Validate same-session steps in GA4.'],['Campaign tags',A.checkedAt?.slice(0,10),'Review email, partner and QR links.'],['Unusual days',A.checkedAt?.slice(0,10),days.length<7?'Select at least seven observed days.':spikes.length?spikes.length+' days above 3× median. Inspect sources and locations.':'No days above 3× median.']]);
+  if(spikes.length)review.append(node('p','Days to investigate · '+spikes.map(r=>r.date+' ('+r.sessions+')').join(', ')+'. High traffic alone does not identify bots.'));
+}
+function localTime(s){return s?new Date(s).toLocaleString('en-US',{timeZone:'America/Los_Angeles',dateStyle:'medium',timeStyle:'short'})+' PT':'Unavailable'}
+const cache=new Map(),pending=new Map(),views={overview,traffic,content,leads,health};
+function requestKey(name){
+  const p=new URLSearchParams(selection);
+  p.delete('period');p.set('tab',name);
+  if(name!=='traffic')for(const k of ['country','site','device'])p.delete(k);
+  return mount+'/api/period?'+p;
+}
+function request(key){
+  if(pending.has(key))return pending.get(key);
+  const task=fetch(key+'&refresh=1').then(res=>{
+    if(!res.ok)throw Error('Report unavailable');
+    return res.json();
+  }).then(data=>{
+    cache.set(key,data);
+    if(cache.size>32)cache.delete(cache.keys().next().value);
+    return data;
+  }).finally(()=>pending.delete(key));
+  pending.set(key,task);return task;
+}
+const expires=d=>Math.min(d.current.expiresAt??0,d.comparison?(d.comparison.expiresAt??0):Infinity);
+function show(data){
+  A=data.current;B=data.comparison;
+  const warnings=[];
+  for(const [label,r] of [['Selected',A],['Comparison',B]]){
+    if(!r)continue;
+    if(r.stale||r.refreshFailed)warnings.push(label+' · saved data');
+    if(r.start<'2026-03-06')warnings.push(label+' · GA4 coverage begins Mar 6, 2026');
+    if(r.sourceChecks?.gsc&&!r.errors?.gsc&&!r.gscThrough)warnings.push(label+' · No finalized search data');
+    if(r.gscFrom&&r.gscFrom>r.start)warnings.push(label+' · Search begins '+dateText(r.gscFrom));
+    if(r.gscThrough&&r.gscThrough<r.end)warnings.push(label+' · Search through '+dateText(r.gscThrough));
+    for(const key of Object.keys(r.errors||{}))warnings.push(label+' · '+(key==='ga4'?'GA4':'Search Console')+' unavailable');
+  }
+  const reports=[A,B].filter(Boolean);
+  const failed=reports.some(r=>r.refreshFailed||Object.keys(r.errors||{}).length);
+  $('status').replaceChildren(node('small',(failed?'Last attempt · ':'Checked ')+localTime(A.checkedAt)));
+  if(failed)$('status').append(button('Retry',()=>load(true)));
+  root.replaceChildren();
+  root.dataset.view=tab;
+  if(warnings.length)root.append(node('div',warnings.join(' • '),'warn notice'));
+  if(tab!=='health'&&reports.every(r=>r.errors?.ga4&&(r.errors?.gsc||['content','leads'].includes(tab)))){
+    root.append(node('p','No report is available. Retry to refresh the selected dates.','empty'));return;
+  }
+  views[tab]();
+  if(tab==='traffic'){
+    const [acq,device]=root.querySelectorAll('article.half');
+    acq.classList.add('acquisition');device.classList.add('devices');
+  }
+}
+async function load(force=false){
+  const id=++seq,key=requestKey(tab),saved=cache.get(key);
+  clearTimeout(timer);clearTimeout(warmTimer);
+  if(dialog.open)dialog.close();
+  if(saved)show(saved);
+  else root.replaceChildren(...['','half','half'].map(c=>node('div',null,'ghost '+c)));
+  try{
+    let data=saved;
+    if(force||!saved||expires(saved)<=Date.now()){
+      root.setAttribute('aria-busy','true');
+      $('status').textContent=saved?'Refreshing · showing saved results':'Loading report…';
+      data=await request(key);
+      if(id!==seq)return;
+      show(data);
+    }
+    timer=setTimeout(()=>{if(!document.hidden)load()},Math.max(60000,expires(data)-Date.now()+100));
+    warmTimer=setTimeout(async()=>{
+      const queue=Object.keys(tabs).filter(k=>k!==tab);
+      async function next(){
+        while(queue.length&&seq===id&&!document.hidden){
+          const k=requestKey(queue.shift());
+          if(!cache.has(k)||expires(cache.get(k))<=Date.now())await request(k).catch(()=>{});
+        }
+      }
+      await Promise.all([next(),next()]);
+    },350);
+  }catch(err){
+    if(id!==seq)return;
+    console.error(err);
+    if(!saved)root.replaceChildren();
+    $('status').replaceChildren(node('span',saved?'Refresh failed · saved results':'Report unavailable','warn'),button('Retry',load));
+  }finally{if(id===seq)root.setAttribute('aria-busy','false')}
+}
+function navigate(){
+  const hash=location.hash.slice(1);
+  tab=Object.hasOwn(tabs,hash)?hash:'overview';
+  $('heading').textContent=tabs[tab][0];document.title=tabs[tab][0]+' · WorkRight';$('filters').hidden=tab!=='traffic';
+  document.querySelectorAll('nav a').forEach(a=>{
+    if(a.hash==='#'+tab)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
+  });
+  const nav=document.querySelector('nav'),link=nav.querySelector('[aria-current]');
+  if(nav.scrollWidth>nav.clientWidth)nav.scrollLeft=link.offsetLeft-nav.offsetLeft-8;
+  const interval=(a,b)=>a===b?dateText(a)+' · 1 day':dateText(a)+' – '+dateText(b)+' · '+days(a,b)+' days';
+  $('dates').replaceChildren(node('span',interval(selection.start,selection.end)));
+  if(selection.compareMode!=='off')$('dates').append(node('span','vs. '+interval(selection.compareStart,selection.compareEnd),'sub'));
+  load();
+}
+function apply(){
+  setDates();
+  const ids=['period','compareMode','start','end','country','site','device'];
+  if($('compareMode').value!=='off')ids.push('compareStart','compareEnd');
+  const p=Object.fromEntries(ids.map(id=>[id,$(id).value]).filter(e=>e[1]));
+  for(const [a,b] of [[p.start,p.end],...(p.compareMode==='off'?[]:[[p.compareStart,p.compareEnd]])]){
+    if(!(days(a,b)>0&&days(a,b)<=366&&b<pacificDate())){
+      $('validation').textContent='Choose 1–366 complete days per period. The report still shows the last applied dates.';return;
+    }
+  }
+  $('validation').textContent='';selection=p;
+  history.replaceState(null,'','?'+new URLSearchParams(p)+location.hash);navigate();
+}
+$('controls').onsubmit=e=>{e.preventDefault();apply()};
+for(const k of ['period','compareMode','country','device','site'])$(k).onchange=()=>$(k).value==='custom'?setDates():apply();
+for(const k of dateIds)$(k).required=true;
+addEventListener('hashchange',()=>{if(selection)navigate()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&selection&&expires(cache.get(requestKey(tab))||{current:{expiresAt:0}})<=Date.now())load()});
+$('present').onclick=()=>{$('present').textContent=document.body.classList.toggle('present')?'Exit presentation':'Present'};
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!dialog.open&&document.body.classList.contains('present'))$('present').click()});
+$('pdf').onclick=()=>window.print();
+addEventListener('beforeprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(true)));
+addEventListener('afterprint',()=>root.querySelectorAll('table').forEach(t=>t.printRows?.(false)));
+apply();

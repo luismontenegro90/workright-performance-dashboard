@@ -7,3 +7,9 @@ node_modules/
 *.pem
 *.key
 credentials*.json
+
+.astro/
+.wrangler/
+.dev.vars*
+
+dev.vars

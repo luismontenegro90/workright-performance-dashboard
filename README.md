@@ -1,27 +1,28 @@
-# Fragomen WorkRight Performance Dashboard
+# Fragomen WorkRight · Performance V4
 
-Four reports cover Website Traffic, Search Queries, Visits by Market and Form Submissions. This repository contains the full dashboard source, the server-side Google reporting adapter and the reviewed list of search terms.
+Astro 7 migration of GPT Sites revision d8185c8. The original four-report GitHub handoff is preserved at tag `backup/pre-astro-v4-20261215` (9b76b49). GPT Sites is independent and stays live. This branch does not publish to Webflow.
 
-## Build and verify
+## Local verification
 
-Use Node.js 22.9 or later. The build and tests use Node built-ins and require no package installation or Google credentials.
+Use Node 24 (tested on 24.17.0) and npm. Run `npm ci` and `npm test`. Tests use synthetic Google responses. Provide GA4_READONLY_OAUTH and GSC_READONLY_OAUTH as private environment variables containing JSON with client_id, client_secret and refresh_token. Never include credentials in frontend code, logs or Git.
 
-    npm test
+- `npm run dev` starts Astro development at /performance-preview.
+- `npm run build:local` produces a standalone Node test server. Start it with `HOST=127.0.0.1 npm start` or run `npm run smoke` instead to start and stop it automatically on port 18774.
+- For the real-data smoke test, install Chromium with `npx playwright install chromium` or set CHROMIUM_PATH. The test reads real reports and consumes Google quota. No forms are submitted.
+- For a production-path rehearsal export WR_BASE=/performance before both build:local and smoke. Set WR_BASE=/performance-preview to switch back.
 
-This builds the dashboard into `dist/server/index.js` and verifies hourly Search Console reporting and form-submission behavior with fixtures.
+## Data contract
 
-## Local preview
+GET {mount}/api/period accepts tab (overview, traffic, content, leads or health), start, end, compareMode (previous, year, month, custom or off) and explicit compareStart and compareEnd when enabled. Use ISO dates and 1–366 completed Pacific days per interval. Traffic supports country, site and device. Returns current, comparison and compareMode. Check each interval's errors even on HTTP 200.
 
-Run `npm start` after building. Open <http://127.0.0.1:8767/?view=1&tab=dashboard>. Live reports require read-only Google credentials. Copy `.env.example` to `.env` locally and configure each value as a single-line JSON object containing `client_id`, `client_secret` and `refresh_token`.
+GA4 property 526321443 supplies all reports. Search Console uses finalized data for https://www.fragomenworkright.com/ in Overview, Traffic and Health. Only reviewed terms are returned. Search totals remain independent of GA4 segmentation. Get Started counts Marketo submission attempts. The December 10 and 14 QA deductions follow V4. Recheck the minute-based Dec 14 exclusions against source evidence before public release.
 
-| Setting | Purpose |
-| --- | --- |
-| GA4_READONLY_OAUTH | Google Analytics Data API access to property 526321443 |
-| GSC_READONLY_OAUTH | Search Console access to https://www.fragomenworkright.com/ |
-| GSC_APPROVED_QUERIES | JSON array of reviewed terms. The preview loads it from config/search-console-reviewed-queries.json. |
+## Webflow Cloud handoff
 
-## Hub integration handoff
+Use the repository root and the Astro framework. Webflow supplies its adapter and mount path during the platform build. Leave WR_LOCAL and WR_BASE unset in Cloud. The plain astro build script expects the platform adapter. For local builds always use build:local. Set both OAuth secrets per environment, never with a PUBLIC_ prefix. Confirm runtime access and asset resolution on /performance-preview before promoting to /performance.
 
-The generated module exports a Fetch-style worker. Its GET routes are `/`, `/api/hero`, `/api/breakdown` and `/api/performance`. Jake owns the Vercel adapter and Hub integration. Route those requests through Hub session and analytics permission checks, pass the settings server-side, and update the connected-origin checks in `worker/dashboard.html` for the chosen Hub origin. The local preview binds to loopback.
+Complete aggregates are cached per process for ten minutes. Browser responses use private, no-store. Google calls share a 16-second request budget with at most five outstanding Google requests per incoming request. Validate shared cache and platform rate limiting before opening access. No login is included. Noindex is not access control. Review campaign/source labels, paths, small counts, queries and CSV output before any public preview. Transfer authorizations to a long-lived organizational account before personal access expires.
 
-Search Console identifies the last finalized data date. Commercial form attempts remain pending where measurement has not been verified.
+## Local QA · Dec 15, 2026
+
+Both local mounts tested with live read-only Google APIs. The default Nov 17–Dec 14 period and Oct 20–Nov 16 comparison rendered 6 overview, 6 traffic, 8 content, 7 leads and 5 health cards. Checked 320, 390, 768, 1024, 1440 and 1920 px for horizontal page overflow. Verified map geometry, CSV download, a seven-day mobile filter with comparison off, and the noindex header. This is not Cloud validation or full metric reconciliation.

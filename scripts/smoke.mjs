@@ -1,0 +1,67 @@
+import {spawn} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {once} from 'node:events';
+import {chromium} from 'playwright';
+const base=process.env.WR_BASE||'/performance-preview';
+const host='http://127.0.0.1:18774'+base;
+const env={...process.env,HOST:'127.0.0.1',PORT:'18774'};
+for(const k of ['GA4_READONLY_OAUTH','GSC_READONLY_OAUTH']){
+  assert(env[k], 'Missing '+k);
+  delete process.env[k];
+}
+const server=spawn(process.execPath,['dist/server/entry.mjs'],{env,stdio:['ignore','pipe','inherit']});
+let browser;
+try {
+  await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server unavailable')})]);
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
+  const p=await browser.newPage(),errors=[],reports=new Map();
+  p.on('pageerror',e=>errors.push(e.name));
+  p.on('response',res=>{
+    if(!res.url().startsWith(host))errors.push('Unexpected path');
+    if(res.status()>=400)errors.push(new URL(res.url()).pathname+' '+res.status());
+    if(res.url().includes('/api/period?'))reports.set(new URL(res.url()).searchParams.get('tab'),res);
+  });
+  const main=await p.goto(host+'/?period=28&compareMode=previous#overview');
+  assert.match(main.headers()['x-robots-tag'],/noindex/);
+  for(const tab of ['overview','traffic','content','leads','health']){
+    await p.locator('nav a[href="#'+tab+'"]').click({timeout:6000});
+    try {await p.waitForSelector('#report[data-view="'+tab+'"] article',{timeout:30000})}
+    catch(e){ console.log('Failed view',tab,errors,await p.locator('#status').innerText());throw e }
+    const response=reports.get(tab);assert(response);
+    const {current,comparison}=await response.json();
+    for(const report of [current,comparison]){
+      assert.deepEqual(report.errors,{});
+      assert(report.sourceChecks.ga4);
+      if(['overview','traffic','health'].includes(tab))assert(report.sourceChecks.gsc && report.gscThrough);
+    }
+    if(tab==='traffic'){
+      assert(current.queries.length>0);
+      await p.waitForSelector('svg.map path',{timeout:5000});
+      const [download]=await Promise.all([p.waitForEvent('download'),p.locator('button[aria-label$=" CSV"]:visible').first().click()]);
+      assert.match(download.suggestedFilename(),/\.csv$/);
+      assert.equal(await download.failure(),null);
+      await download.delete();
+    }
+    for(const width of [1440,390,320,768,1024,1920]){
+      await p.setViewportSize({width,height:880});
+      assert(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),tab+' overflow at '+width);
+    }
+    console.log(tab,current.start,current.end,'vs',comparison.start,comparison.end, Object.keys(current.sourceChecks),await p.locator('#report article').count(),'cards');
+  }
+  await p.locator('nav a[href="#traffic"]').click();
+  const [filtered]=await Promise.all([
+    p.waitForResponse(r=>r.url().includes('/api/period?')&&r.url().includes('device=mobile')&&r.url().includes('compareMode=off'),{timeout:25000}),
+    p.goto(host+'/?period=7&compareMode=off&device=mobile#traffic')
+  ]);
+  assert(filtered);
+  const data=await filtered.json();
+  assert.equal(data.comparison,null);
+  assert.deepEqual(data.current.errors,{});
+  assert(data.current.devices.every(d=>d.name==='mobile'));
+  console.log('Verified map, CSV, mobile filter and comparison off');
+  assert.deepEqual(errors,[]);
+  console.log('Verified both ranges and six widths at',base);
+}finally{
+  await browser?.close();
+  server.kill('SIGTERM');
+}
