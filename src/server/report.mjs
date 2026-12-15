@@ -52,7 +52,7 @@ function submitted(c,rows=[]){
   const count=n-tests,campaign=label(rawCampaign),source=label(rawSource),k=JSON.stringify([market,campaign,source]);
   reg.count+=count;reg.tests+=tests;
   const a=bySource.get(k)||{market,campaign,source,count:0,tests:0};a.count+=count;a.tests+=tests;bySource.set(k,a);
-  events.push({date:iso(stamp),market,campaign,ch,dev,count});
+  events.push({date:iso(stamp),market,campaign,ch,dev,count,path});
  }
  c.campaigns=[...bySource.values()];
  return {regions,events};
@@ -75,11 +75,60 @@ function completeDays(range,dates){
  for(let t=Date.parse(range.start);t<=Date.parse(range.end);t+=day)if(!seen.has(fmt(t)))return false;
  return true;
 }
+const intentNames={
+ cta_audit_readiness_click:'Audit readiness',cta_talk_to_team_click:'Talk to our team',
+ cta_get_started_click:'Get Started',cta_explore_platform_click:'Explore platform',
+ assessment_step_view:'Step views',assessment_abandon:'Observed exits',assessment_complete:'Results reached',
+ assessment_start:'Assessment starts',calculator_start:'Calculator starts',calculator_complete:'Calculator completions'
+};
+const actionFilter=keys=>or(...keys.map(k=>cond('eventName',k)));
+const campaignName=s=>s.trim()&&!/^\(.*\)$/.test(s)&&safe(s)&&s!=='Withheld'?s:null;
+const pageName=s=>pathOK(s)?s:null;
+async function breakdown(c,query,by,events,visits=[]){
+ const groups=new Map(),format=by===campaign?campaignName:pageName;
+ function group(raw){
+  const name=format(raw);
+  if(!groups.has(name))groups.set(name,{name,visits:0,values:c.actions.map(a=>a.count===null?null:0).concat(c.end<START?null:0)});
+  return groups.get(name);
+ }
+ for(const [[name],[n]] of visits)group(name).visits+=n;
+ try{
+  const keys=Object.keys(actionList);
+  const [rows]=await query([spec([by,'eventName'],['eventCount'],actionFilter(keys))]);
+  for(const [[name,key],[n]] of rows){
+   const i=keys.indexOf(key);
+   if(i<0||c.actions[i].count===null)continue;
+   group(name).values[i]+=n;
+  }
+  for(const e of events)if(e.count)group(by===campaign?e.campaign:e.path).values[keys.length]+=e.count;
+  const result=[...groups.values()];
+  if(c.actions.some((a,i)=>a.count!==null&&a.count!==result.reduce((s,r)=>s+r.values[i],0)))throw Error('Action totals differ');
+  return result;
+ }catch{return null}
+}
+async function intent(c,query){
+ try{
+  const [rows]=await query([spec(['eventName'],['eventCount'],actionFilter(Object.keys(intentNames)))]);
+  c.intent=Object.entries(intentNames).map(([key,name])=>({key,name,count:rows.find(([[e]])=>e===key)?.[1][0]??null}));
+ }catch{c.intent=null}
+}
+const families={
+ 'Home':/^\/(?:home\/?)?$/,'Platform':/^\/platform(?:\/|$)/,'Get Started':/^\/get-started\/?$/,
+ 'Services':/^\/services?(?:-overview|\/|$)/,'Company':/^\/(about|why-workright|contact|partner|partnerships?)(\/|$)/,
+ 'Industries':/^\/industr(y|ies)(\/|$)/,'Case studies':/\/case-stud(y|ies)(\/|$)/,
+ 'Policies':/^\/(privacy|legal|terms|cookie)/,'Tools':/^\/(app|calculator)(\/|$)/
+};
+function classify(path){
+ const market=path.match(/^\/(us|uk|au)(?=\/|$)/)?.[1];
+ const local=market?path.slice(3)||'/':path;
+ return {market:market?.toUpperCase()||'Global',family:Object.keys(families).find(k=>families[k].test(local))||'Unmatched'};
+}
+
 async function overview(c,query){
  const days=(Date.parse(c.end)-Date.parse(c.start))/day+1;
  const [grain,dim]=days>180?['month','yearMonth']:days>90?['week','isoYearIsoWeek']:['day','date'];
  const m=['totalUsers','sessions','screenPageViews','engagedSessions'];
- const primary=query([spec([],m),spec([dim],m),actionsSpec,spec(['sessionSource'],undefined,ai),spec([campaign],undefined,named),...forms(c)]);
+ const primary=query([spec([],m),spec([dim],m),actionsSpec,spec(['sessionSource'],undefined,ai),spec([campaign]),...forms(c)]);
  const stats=([users=0,sessions=0,views=0,engaged=0]=[])=>({users,sessions,views,engaged});
 
  const history=async()=>{
@@ -112,11 +161,11 @@ async function overview(c,query){
  };
  const [[summary,trend,acts,refs,camps,raw]]=await Promise.all([primary,history()]);
  c.covered=summary.length>0&&trend.length>0&&(grain!=='day'||trend.length===days);
- const {regions}=submitted(c,raw),sum=k=>c.end<START?null:regions.reduce((a,r)=>a+r[k],0);
+ const {regions,events}=submitted(c,raw),sum=k=>c.end<START?null:regions.reduce((a,r)=>a+r[k],0);
  actions(c,acts);c.current=stats(summary[0]?.[1]);c.granularity=grain;
  c.daily=trend.map(([[d],v])=>({date:bucket(d,grain),...stats(v)})).sort((a,b)=>a.date.localeCompare(b.date));
  c.aiSources=list(refs);c.ai={current:c.aiSources.reduce((a,r)=>a+r.current,0)};
- c.topCampaigns=list(camps);c.getStarted={regions,count:sum('count'),tests:sum('tests')};
+ c.topCampaigns=list(camps.filter(([[n]])=>campaignName(n)));c.ranking=await breakdown(c,query,campaign,events,camps);c.getStarted={regions,count:sum('count'),tests:sum('tests')};
 }
 async function traffic(c,query,filters){
  const fields={channels:channel,countries:'country',sources:source,devices:device,regions:'region',cities:'city'};
@@ -142,7 +191,7 @@ async function content(c,query){
   const type=Object.keys(types).find(k=>types[k].test(path))||'Other pages';
   if(!groups.has(type))groups.set(type,[]);
   groups.get(type).push(path);
-  c.pages.push({path,title:names.get(path)||path,type,...stats(v)});
+  c.pages.push({path,title:names.get(path)||path,type,...classify(path),...stats(v)});
  }
  c.pages.sort((a,b)=>b.engaged-a.engaged);
  c.summary=stats(summary[0]?.[1]);c.time=c.summary.time;
@@ -153,6 +202,7 @@ async function content(c,query){
 async function leads(c,query){
  const [arrivals,channels,devices,acts,site,raw]=await query([spec([campaign,'pagePath'],undefined,getStarted),spec([channel]),spec([device]),actionsSpec,spec([campaign]),...forms(c)]);
  const {regions,events}=submitted(c,raw);c.regions=regions;actions(c,acts);
+ [c.actionPages]=await Promise.all([breakdown(c,query,'pagePath',events),intent(c,query)]);
  const dated=new Map(),byCampaign=new Map(),byChannel=new Map(),byDevice=new Map(),overall=new Map(),visits=new Map();
  const key=(name,market)=>JSON.stringify([name,market]);
  for(const [[name,path],[n]] of arrivals)add(visits,key(label(name),path.split('/')[1].toUpperCase()),n);

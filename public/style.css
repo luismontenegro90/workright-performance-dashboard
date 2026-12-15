@@ -192,3 +192,8 @@ td:not(:first-child){overflow-wrap:normal}
 @media print{.wr-google,.wr-method{display:none}}
 
 .wr-observations{display:grid;grid-column:1/-1;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:var(--gap)}
+.review-task{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:12px 0;border-top:1px solid #345469;align-items:center}
+.review-task label:first-child{display:flex;align-items:center;gap:12px;flex-direction:row}
+.review-task input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:#72e5fa}
+.review-task input[type=text]{width:100%;min-width:0}
+@media(max-width:720px){.review-task{grid-template-columns:1fr}}

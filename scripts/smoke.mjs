@@ -1,3 +1,4 @@
+import {createHash,randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -9,16 +10,23 @@ for(const k of ['GA4_READONLY_OAUTH','GSC_READONLY_OAUTH']){
   assert(env[k], 'Missing '+k);
   delete process.env[k];
 }
+const username='local-qa',password=randomBytes(32).toString('hex');
+env.WR_REVIEWER_DIGESTS=JSON.stringify([createHash('sha256').update(username+':'+password).digest('hex')]);
 const server=spawn(process.execPath,['dist/server/entry.mjs'],{env,stdio:['ignore','pipe','inherit']});
 let browser;
 try {
   await Promise.race([once(server.stdout,'data'),once(server,'exit').then(()=>{throw Error('Server unavailable')})]);
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
-  const p=await browser.newPage(),errors=[],reports=new Map();
+  for(const path of ['/','/api/period?tab=overview']){
+    const res=await fetch(host+path);
+    assert.equal(res.status,401);
+    assert.match(res.headers.get('cache-control'),/no-store/);
+  }
+  const p=await browser.newPage({httpCredentials:{username,password,origin:new URL(host).origin}}),errors=[],reports=new Map();
   p.on('pageerror',e=>errors.push(e.name));
   p.on('response',res=>{
     if(!res.url().startsWith(host))errors.push('Unexpected path');
-    if(res.status()>=400)errors.push(new URL(res.url()).pathname+' '+res.status());
+    if(res.status()>=400&&res.status()!==401)errors.push(new URL(res.url()).pathname+' '+res.status());
     if(res.url().includes('/api/period?'))reports.set(new URL(res.url()).searchParams.get('tab'),res);
   });
   const main=await p.goto(host+'/?period=28&compareMode=previous#overview');
