@@ -41,3 +41,14 @@ test('Monthly guide replaces the QA workflows and hides unavailable benchmark no
  assert.equal(hasAverage({benchmark:{},history:{regions:{US:null}}},{}),false);
  assert.equal(hasAverage({benchmark:{},history:{regions:{US:0}}},{}),true);
 });
+test('Campaign insight ranks by daily campaign visits and retains the correct denominator',()=>{
+ const {leadingCampaign,campaignSummary}=new Function('fmt','dateText',src.slice(src.indexOf('function leadingCampaign('),src.indexOf('function overview('))+'return {leadingCampaign,campaignSummary}')((n,d=1)=>n.toLocaleString('en-US',{maximumFractionDigits:d}),x=>x);
+ const small={name:'smaller',date:'2026-10-21',sessions:266,total:268};
+ const top={date:'2026-11-24',name:'i9-audit-guide-eblast2',sessions:1167,total:1299,baseline:true};
+ assert.equal(leadingCampaign([small,top]),top);
+ assert.equal(leadingCampaign([]),undefined);
+ assert.equal(leadingCampaign([{sessions:2,total:0}]),undefined);
+ assert.match(campaignSummary(top),/1,167 visits \(89.8% of all visits that day\)/);
+ assert.doesNotMatch(campaignSummary(small),/email/);
+ assert.doesNotMatch(src,/campaign-event|emailNote\(/);
+});

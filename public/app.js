@@ -340,12 +340,23 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
   }
   const data=[A,...(B?[B]:[])].map(r=>buckets(r,source(r),metric,grain(r),zeroSince));
   const len=Math.max(...data.map(s=>s.length)),max=Math.max(1,...data.flat().map(v=>v[1]||0));
-  if(!priorOnly)insight(box,readTrend(A,data[0],label),trendMethod);
+
   const legend=node('div',null,'row legend'),plot=node('div',null,'chart'),readout=node('div',null,'readout');
   const graph=svg('svg',{viewBox:'0 0 720 238',tabindex:0,role:'group','aria-label':label+'. Use left and right arrows to inspect values.'});
   let width=720;
   const x=i=>48+(width-68)*i/Math.max(1,len-1),y=n=>202-184*n/max;
   const markers=[A,B].map((r,j)=>data[j]?.map(([range])=>['users','views','sessions'].includes(metric)?(r?.campaignNotes||[]).filter(e=>e.date>=range.slice(0,10)&&e.date<=range.slice(-10)):[]));
+  const peaks=markers[0].flat();
+  const lead=!priorOnly&&!A.errors?.ga4&&leadingCampaign(peaks.filter(e=>!e.baseline||!A.quality||A.quality==='all'));
+  if(!priorOnly){
+    if(lead){
+      insight(box,campaignSummary(lead));
+      box.closest('article').querySelector('.card-reading strong').textContent='Campaign insight';
+    }else insight(box,readTrend(A,data[0],label),trendMethod);
+  }
+  const tip=node('div',null,'peak-tooltip');
+  tip.hidden=true;tip.setAttribute('role','tooltip');tip.setAttribute('aria-live','polite');
+  const hideTip=()=>{tip.hidden=true;tip.replaceChildren()};
   const seriesGroups=[];
   function caption(px,py,text,anchor='end'){const e=svg('text',{x:px,y:py,'text-anchor':anchor});e.textContent=text;graph.append(e)}
   const shown=data.map(()=>true);
@@ -361,18 +372,45 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
   });
   const cursor=svg('line',{y1:12,y2:202,'stroke-dasharray':'3 3'});graph.append(cursor);
   let index=0;
-  function inspect(i){
+  function inspect(i,active=false){
     index=Math.max(0,Math.min(len-1,i));cursor.setAttribute('x1',x(index));cursor.setAttribute('x2',x(index));
     readout.replaceChildren();
     data.forEach((s,j)=>{if(shown[j]&&s[index])readout.append(node('span',s[index][0]+' · '+fmt(s[index][1])+' '+label.toLowerCase(),'key'+(j||priorOnly?' prior':'')))});
-    markers.forEach((rows,j)=>{
-      if(shown[j])for(const e of rows?.[index]||[])readout.append(node('span',(j||priorOnly?'Comparison':'Selected')+' · '+campaignLabel(e),'campaign-tip'));
-    });
+    hideTip();
+    if(active){
+      markers.forEach((rows,j)=>{
+        if(!shown[j])return;
+        for(const e of rows?.[index]||[]){
+          const block=node('div');
+          block.append(node('strong',(j||priorOnly?'Comparison':'Selected')+' · '+dateText(e.date)),node('span',e.name),node('span',fmt(e.sessions)+' of '+fmt(e.total)+' visits ('+fmt(100*e.sessions/e.total,1)+'%)'));
+          if(e.baseline)block.append(node('small','All traffic · '+e.source+' · '+fmt(e.landing)+' visits started on '+e.path));
+          tip.append(block);
+        }
+      });
+      if(tip.childElementCount){
+        tip.hidden=false;
+        const point=new DOMPoint(x(index),0).matrixTransform(graph.getScreenCTM());
+        const px=point.x-plot.getBoundingClientRect().left;
+        tip.style.left=Math.max(0,Math.min(plot.clientWidth-tip.offsetWidth,px+(px<plot.clientWidth/2?14:-tip.offsetWidth-14)))+'px';
+      }
+    }
     if(B&&shown.every(Boolean)&&grain(A)===grain(B)&&(!zeroSince||B.start>=zeroSince))readout.append(delta(data[0][index]?.[1],data[1][index]?.[1]));
   }
   readout.classList.add('row');readout.setAttribute('aria-live','polite');
-  graph.onpointermove=e=>{const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(graph.getScreenCTM().inverse());inspect(Math.round((pt.x-48)/(width-68)*(len-1)))};
-  graph.onkeydown=e=>{if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();inspect(index+(e.key==='ArrowLeft'?-1:1))}};
+  const locate=e=>{
+    const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(graph.getScreenCTM().inverse());
+    const hit=e.target.getAttribute('data-peak');
+    inspect(hit===null?Math.round((pt.x-48)/(width-68)*(len-1)):Number(hit),true);
+  };
+  graph.onpointermove=e=>{if(e.pointerType!=='touch')locate(e)};
+  graph.onpointerdown=e=>{if(e.pointerType==='touch')locate(e)};
+  graph.onclick=locate;
+  graph.onpointerleave=e=>{if(e.pointerType!=='touch')hideTip()};
+  graph.onblur=hideTip;
+  graph.onkeydown=e=>{
+    if(e.key==='Escape'){if(!tip.hidden)e.stopPropagation();hideTip();return}
+    if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();inspect(index+(e.key==='ArrowLeft'?-1:1),true)}
+  };
   index=data[0].length-1;
   function renderPlot(){
     if(!plot.clientWidth)return;
@@ -397,8 +435,9 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
       const events=markers[j][i];
       if(events.length){
         const mark=svg('circle',{cx:x(i),cy:y(n),r:8,fill:'#ffce78',stroke:'#092636','stroke-width':2});
-        const title=svg('title',{});title.textContent=events.map(campaignLabel).join(' / ');mark.append(title);
-        mark.onclick=mark.onpointerenter=()=>inspect(i);g.append(mark);
+        mark.setAttribute('data-peak',String(i));
+        mark.setAttribute('aria-label',events.map(campaignLabel).join(' / '));
+        mark.onpointerenter=()=>inspect(i,true);g.append(mark);
       }else if(len<45||series[i-1]?.[1]==null)g.append(svg('circle',{cx:x(i),cy:y(n),r:3,fill:color}));
     });
     g.append(svg('path',{d,stroke:color,'stroke-width':2,'stroke-dasharray':j||priorOnly?'6 5':'none',fill:'none','vector-effect':'non-scaling-stroke'}));graph.append(g);
@@ -407,7 +446,7 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
     graph.append(cursor);inspect(index);
   }
   if(markers.some(rows=>rows?.some(events=>events.length)))legend.append(node('small','● Campaign activity','campaign-key'));
-  plot.append(graph,readout);box.append(legend,plot);
+  plot.append(graph,tip,readout);box.append(legend,plot);
   const resize=new ResizeObserver(renderPlot);resize.observe(plot);
   if(!data.some(series=>series.some(([,n])=>n!=null))){
     legend.hidden=true;plot.hidden=true;
@@ -416,6 +455,15 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
   if(!plot.hidden&&data.some(s=>s.some(([,n])=>n==null)))plot.append(node('small','Gaps indicate dates without measurement. Zero values are shown on the baseline.','sub'));
   const details=node('details');details.append(node('summary','Exact values & CSV'));box.append(details);
   table(details,['Date',label,...(B?['Comparison date','Prior']:[])],Array.from({length:len},(_,i)=>[...(data[0][i]||['—',null]),...(B?data[1][i]||['—',null]:[])]));
+  const events=markers.flatMap((rows,j)=>(rows||[]).flat().map(e=>[j||priorOnly?'Comparison':'Selected',e]));
+  if(events.length){
+    details.append(node('h3','Campaign activity'));
+    table(details,['Period','Date','Campaign','Visits','Share of day'],events.map(([period,e])=>[period,e.date,e.name,e.sessions,fmt(100*e.sessions/e.total,1)+'%']));
+    for(const [,e] of events)if(e.hours){
+      details.append(node('h3',e.name+' · '+dateText(e.date)+' · All traffic'),node('p',fmt(e.engaged)+' engaged visits. Email scanner activity is unverified. Hourly counts are estimated separately.','sub'));
+      table(details,['Hour (PT)','Sessions'],e.hours.map((v,i)=>[String(i).padStart(2,'0')+':00',v]),{limit:24});
+    }
+  }
 }
 const markets={US:'🇺🇸 United States',UK:'🇬🇧 United Kingdom',AU:'🇦🇺 Australia'};
 function tracking(box){
@@ -481,35 +529,13 @@ function actions(box){
   box.append(node('small','Launch windows may include tests. A dash means no measurement.','sub'));
 }
 function campaignLabel(e){
-  return dateText(e.date)+' · '+e.name+' · '+fmt(e.sessions)+' of '+fmt(e.total)+' sessions ('+fmt(100*e.sessions/e.total)+'%)'+(e.baseline?' · All traffic':' · Detected');
+  return dateText(e.date)+' · '+e.name+' · '+fmt(e.sessions)+' of '+fmt(e.total)+' visits ('+fmt(100*e.sessions/e.total,1)+'%)'+(e.baseline?' · All traffic':'');
 }
-function emailNote(box,r,prior=false){
-  if(!r||r.errors.ga4)return;
-  for(const e of r.campaignNotes||[]){
-    const card=node('details',null,'campaign-event');
-    const heading=node('summary',(prior?'Comparison':'Selected')+' · '+campaignLabel(e));
-    card.append(heading);box.append(card);
-    if(!e.baseline){
-      card.append(node('p','This day exceeded 3× the median of at least seven observed days. One named campaign accounted for more than half of sessions. Confirm the send in the campaign log.'));continue;
-    }
-    const peak=Math.max(...e.hours),hour=e.hours.indexOf(peak);
-    card.append(node('p','Email campaign · '+e.source+' · '+fmt(e.landing)+' sessions started on '+e.path+'.'));
-    card.append(node('h3','Hourly campaign sessions · PT'),node('p',fmt(peak)+' sessions between '+hour+' and '+(hour+1)+' AM. The send time is pending confirmation.','sub'));
-    const bars=node('div',null,'hour-bars'),out=node('p',null,'hour-output');
-    out.setAttribute('aria-live','polite');
-    e.hours.forEach((count,i)=>{
-      const label=String(i).padStart(2,'0')+':00 PT · '+(count==null?'No row reported':fmt(count)+(count===1?' session':' sessions'));
-      const focus=()=>{out.textContent=label};
-      const col=button('',focus);
-      col.title=label;col.setAttribute('aria-label',label);col.onfocus=col.onpointerenter=focus;
-      const bar=node('i');bar.style.height=(100*count/peak)+'%';
-      if(count===peak){col.className='peak';focus()}
-      col.append(bar,node('span',i%4===0?String(i).padStart(2,'0'):''));bars.append(col);
-    });
-    card.append(bars,out,node('p',fmt(e.engaged)+' engaged sessions. Email scanner activity remains unverified.','sub'),node('small','GA4 snapshot · Dec 16, 2026 · All WorkRight traffic, independent of the traffic preview. Hourly counts are estimated separately.','sub'));
-    const exact=node('details');exact.append(node('summary','Hourly values & CSV'));card.append(exact);
-    table(exact,['Hour (PT)','Sessions'],e.hours.map((v,i)=>[String(i).padStart(2,'0')+':00',v]),{limit:24});
-  }
+function leadingCampaign(events){
+  return events.filter(e=>e.total>0&&e.sessions>0&&e.sessions<=e.total).sort((a,b)=>b.sessions-a.sessions||b.sessions/b.total-a.sessions/a.total||b.date.localeCompare(a.date))[0];
+}
+function campaignSummary(e){
+  return 'On '+dateText(e.date)+', '+(e.baseline?'the email campaign ':'')+e.name+' accounted for '+fmt(e.sessions)+' visits ('+fmt(100*e.sessions/e.total,1)+'% of '+(e.baseline?'all ':'')+'visits that day).';
 }
 function overview(notes){
   const complete=[A,B].filter(Boolean).every(r=>!r.errors.ga4&&r.start>='2026-03-06'&&r.covered!==false);
@@ -524,7 +550,6 @@ function overview(notes){
     kpi(area,A.current?.[metric],B?.current?.[metric],'',metric!=='users',complete,true);
     explain(area,metric);
     chart(area,label,r=>r.daily,metric);
-    emailNote(area,A);emailNote(area,B,true);
   });
   const search=panel('Non-branded search clicks','third');
   const searchReady=[A,B].filter(Boolean).every(r=>!r.errors.gsc&&r.gscThrough===r.end&&r.gscFrom===r.start&&r.nonBranded?.complete!==false);
@@ -856,7 +881,6 @@ function health(){
   checks.append(node('p',A.untaggedDefinition));
   checks.append(node('h3','Website visits over time'));
   chart(checks,'Sessions',r=>r.daily,'sessions');
-  emailNote(checks,A);emailNote(checks,B,true);
   const audit=panel('Automation review');
   const r=A.automation,prior=B?.automation;
   audit.append(node('p','All traffic baseline · Ashburn, Virginia + 800×600 · GA4 filter in Testing as of Dec 16, 2026.','sub'));
