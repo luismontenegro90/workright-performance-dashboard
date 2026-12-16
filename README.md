@@ -37,6 +37,6 @@ The shared password form issues a signed, mount-scoped HttpOnly cookie for 24 ho
 
 Local build only. Keep authentication enabled for page and API routes. POST to {mount}/api/check-link requires an authenticated same-origin JSON request with a public tagged WorkRight URL. It uses HEAD with a bounded redirect chain. Verify the Cloud proxy forwards the expected request origin and length. QR generation runs locally.
 
-The Content tab accepts date-matched aggregate CSV files in All traffic. Files are discarded on refresh. Use only normalized public paths without queries. Request type previews never change server attribution. Review and provider checks live in browser storage. Use roles and opaque issue IDs only. Do not enter customer information. Download the checklists before changing browsers.
+Page exits, the unverified commercial funnel and the demo/contact simulation are omitted from the shared dashboard. Review and provider checks live in browser storage. Use roles and opaque issue IDs only. Do not enter customer information. Download the checklists before changing browsers.
 
 Run the test suite and build locally. Check the five reports, gate, API and links at the real Cloud mount after authorization. Validate the approved replacement identity in a separate restricted preview before retiring an OAuth grant. Keep the signed-out response check and source coverage check separate.
