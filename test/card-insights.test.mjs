@@ -8,8 +8,8 @@ test('short, flat, sparse, extreme and noisy series suppress predictions',()=>{
 });
 test('partial periods never project',()=>{
  const r={start:'2026-11-01',end:'2026-12-26',firstFullDay:'2026-12-11'};
- assert.match(trend(r,ramp.map(n=>['day',n]),'Attempts'),/incomplete/);
- assert.match(attempt(r,0),/16 of 56/);
+ assert.match(trend(r,ramp.map(n=>['day',n]),'Attempts'),/Forecasts require/);
+ assert.match(attempt(r,0),/16 full days/);
  assert.match(attempt(r,null),/No verified/);
 });
 test('rankings separate ties, missing and zero counts',()=>{

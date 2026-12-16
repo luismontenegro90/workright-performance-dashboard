@@ -11,12 +11,12 @@ test('thresholds and coverage',()=>{
  assert.match(r.baseline.users,/1,383.7/);assert.match(r.baseline.sessions,/62.4 per day/);
  assert.match(r.highlights.join(' '),/19.4%/);assert.match(r.highlights.join(' '),/tracking/);
  assert.doesNotMatch(r.highlights.join(' '),/accounted/);
- assert.match(r.ai,/too few/);assert.match(r.search,/incomplete/);
+ assert.match(r.ai,/too few/);assert.match(r.search,/finalized search/);
  assert.match(insights(windowOf(120),windowOf(100)).highlights.join(' '),/^(?!Visits rose)/);
  assert.match(insights(windowOf(121),windowOf(100)).highlights[0],/21%/);
  assert.match(insights(windowOf(25),windowOf(0)).sessions,/zero baseline/);
  assert.match(insights(windowOf(0),windowOf(0)).sessions,/zero in both/);
- assert.match(insights({...a,covered:false},b).users,/incomplete/);
+ assert.match(insights({...a,covered:false},b).users,/full period/);
  assert.match(insights({...a,errors:{ga4:'failure'}},b).users,/unavailable/);
  assert.deepEqual(insights(a,null).baseline,{});
  assert.match(insights(a,null).users,/counted once/);

@@ -107,6 +107,13 @@ const viewState=new Map();
 const channelIcon='M3 6h18M6 12h12M9 18h6';
 const searchIcon='M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6';
 const segmentIcons={
+  'All content':'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  'Blog posts':'M4 3h16v18H4zM8 7h8M8 11h8M8 15h5',
+  Webinars:'M3 4h18v14H3zM10 8l5 3-5 3zM8 21h8',
+  Guides:'M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14',
+  'Product pages':'M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5',
+  'Resource library':'M3 4h4v16H3zM10 4h3v16h-3zM15 5l3-1 4 15-3 1z',
+  'Other pages':'M8 3h13v14H8zM4 7H3v14h13v-1',
   Overview:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   'Missing UTMs':searchIcon,'UTM Builder':'M12 4v16M4 12h16','Link Validator':'M4 12l5 5L20 6',
   Visitors:'M14 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M18 4q5 3 0 6M20 14q3 2 2 6',
@@ -128,17 +135,17 @@ const segmentIcons={
   'AI assistants':'M10 4q1 9 9 9-8 1-9 9-1-8-8-9 7-1 8-9ZM19 2v6M16 5h6',
   Device:'M12 17H2V4h18v3M8 17v4M5 21h6M15 10h7v11h-7z'
 };
-function switcher(box,items,render,initialIndex=0){
+function switcher(box,items,render,initialIndex=0,group){
   const bar=node('div',null,'row seg'),area=node('div');
   box.append(bar,area);
-  const id=tab+':'+box.querySelector('h2').textContent+':'+box.querySelectorAll('.seg').length;
+  const id=tab+':'+(group||box.querySelector('h2').textContent)+':'+box.querySelectorAll('.seg').length;
   function select(name){
     viewState.set(id,name);
     [...bar.children].forEach(b=>b.setAttribute('aria-pressed',String(b.textContent===name)));
     area.replaceChildren();render(area,name);
   }
   bar.setAttribute('role','group');
-  bar.setAttribute('aria-label',box.querySelector('h2').textContent);
+  bar.setAttribute('aria-label',(group||box.querySelector('h2').textContent));
   items.forEach(item=>{
     const control=button(item,()=>select(item));
     const icon=svg('svg',{viewBox:'0 0 24 24','aria-hidden':true,fill:'none',stroke:'currentColor','stroke-width':1.8,'stroke-linecap':'round','stroke-linejoin':'round'});
@@ -202,7 +209,7 @@ function table(box,headers,rows,{limit=10,bars=false,search=false,empty='No reco
         const td=tr.insertCell();
         td.dataset.label=fullHeaders[i];
         if(['Covered','Tracked'].includes(item))td.className='up';
-        if(['Before tracking','Partial','Unverified'].includes(item))td.className='warn';
+        if(['Connection error','Unverified'].includes(item))td.className='warn';
         if(item==='Connection error')td.className='down';
         if(item instanceof Node)td.append(item);
         else td.textContent=typeof item==='number'?fmt(item):item??'—';
@@ -269,7 +276,7 @@ function comparison(box,label,metric,rows,opts={}){
   const avg=different()&&opts.additive!==false;
   const baseline=B&&opts.baseline;
   const headers=[label,metric,...(B?['Prior','Change']:[]),...(avg?['Per day','Prior / day']:[]),...(baseline?['3-mo avg / month']:[])];
-  table(box,headers,rows.map(([name,a,b,key])=>[name,a,...(B?[b,opts.covered&&!opts.covered(name)?'Partial':delta(a,b)]:[]),...(avg?[a==null?null:fmt(a/lengthOf(A),2),b==null?null:fmt(b/lengthOf(B),2)]:[]),...(baseline?[baseline(key,a)]:[])]),{bars:true,...opts});
+  table(box,headers,rows.map(([name,a,b,key])=>[name,a,...(B?[b,opts.covered&&!opts.covered(name)?'—':delta(a,b)]:[]),...(avg?[a==null?null:fmt(a/lengthOf(A),2),b==null?null:fmt(b/lengthOf(B),2)]:[]),...(baseline?[baseline(key,a)]:[])]),{bars:true,...opts});
 }
 function ranked(box,key,metric='Visits',opts={}){
   if(key!=='referrals'&&key!=='aiSources')byName(box,A[key],'current','visits',true);
@@ -277,11 +284,10 @@ function ranked(box,key,metric='Visits',opts={}){
 }
 function kpi(box,a,b,unit='',additive=false,valid=true,overviewMetric=false){
   box.append(node('strong',value(a,unit),'value'));
-  if(B){
+  if(B&&valid){
     const line=node('div',null,'row');
     const unequal=overviewMetric&&different();
-    const badge=!valid?node('small','Partial coverage','warn'):
-      unequal&&!additive?node('small','Unequal periods','sub'):
+    const badge=unequal&&!additive?node('small','Unequal periods','sub'):
       unequal&&Number.isFinite(a)&&Number.isFinite(b)?delta(a/lengthOf(A),b/lengthOf(B),unit):delta(a,b,unit);
     if(unequal&&additive&&valid)badge.append(' per day');
     line.append(badge,node('small','Prior '+value(b,unit)));box.append(line);
@@ -399,7 +405,7 @@ function chart(box,label,source,metric,zeroSince,A=windowReport(),B=priorReport(
 const markets={US:'🇺🇸 United States',UK:'🇬🇧 United Kingdom',AU:'🇦🇺 Australia'};
 function tracking(box){
   const begins='2026-12-10';
-  box.append(node('p',A.end<begins?'Tracking began after this period.':(A.start<'2026-12-11'||B?.start<'2026-12-11'?'Partial coverage · ':'')+'Marketo submission attempts since Dec 10, 2026. Launch tests excluded.','sep'));
+  box.append(node('p',A.end<begins?'Tracking began '+dateText(begins)+', after this period.':'Marketo submission attempts since '+dateText(begins)+'. Launch tests excluded.'+(B&&(A.start<A.firstFullDay||B.start<B.firstFullDay)?' Changes require two fully tracked periods.':''),'sep'));
 }
 const benchmarkHead='3-mo avg / month';
 const benchDates=()=>dateText(A.benchmark.start)+' – '+dateText(A.benchmark.end);
@@ -425,10 +431,10 @@ function averageFor(group){
 function benchmarkCaption(box,group,since){
  if(!B||!A.benchmark||!since)return;
  const first=eligible(since),waiting=A.start<first;
- const message=waiting?'First eligible report starts '+dateText(first)+'.':
- !A.history?.[group]?'Complete history unavailable.':isMonth(A)?'Change vs. monthly average.':'Change compares daily averages.';
+ if(waiting)return;
+  const message=!A.history?.[group]?'Complete history unavailable.':isMonth(A)?'Change vs. monthly average.':'Change compares daily averages.';
  const note=node('div',null,'wr-average');
- note.append(node('strong',waiting?'Building history':'3-month average'),node('small',benchDates(),'sub'),node('span',message,waiting?'warn':'sub'));
+ note.append(node('strong','3-month average'),node('small',benchDates(),'sub'),node('span',message,'sub'));
  box.append(note);
 }
 function showBenchmark(box,key){
@@ -438,6 +444,7 @@ function showBenchmark(box,key){
  const n=search?A.nonBranded?.current:key==='ai'?A.ai?.current:A.current?.[key];
  const result=benchmark(A,covered?n:null,search?A.searchHistory?.search:A.history?.[key],unique);
  const note=node('div',null,'wr-average'),head=node('div',null,'row');
+ if(result.monthly==null)return;
  head.append(node('strong','3-month average'),node('b',fmt(result.monthly)+(result.monthly!=null?' / month':'')));
  note.append(head,node('small',benchDates(),'sub'));
  const change=benchmarkDelta(result);
@@ -445,7 +452,7 @@ function showBenchmark(box,key){
   if(result.daily)note.append(node('span',fmt(result.selected,2)+' vs. '+fmt(result.reference,2)+' per day','sub'));
   note.append(change);
   if(n<30||result.monthly<30)note.append(node('small','Low volume · Interpret changes with care.','sub'));
- }else note.append(node('span',result.monthly==null?'Waiting for three complete months.':!covered?'Partial coverage · Change unavailable.':'Select a full calendar month to compare unique visitors.','sub'));
+ }else if(result.monthly!=null&&covered&&unique&&!isMonth(A))note.append(node('span','Select a calendar month to compare unique visitors.','sub'));
  box.append(note);
 }
 function actions(box){
@@ -505,15 +512,18 @@ function overview(notes){
     emailNote(area,A);emailNote(area,B,true);
   });
   const search=panel('Non-branded search clicks','third');
-  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,[A,B].filter(Boolean).every(r=>r.gscThrough===r.end&&r.gscFrom===r.start&&r.nonBranded?.complete!==false),true);
+  const searchReady=[A,B].filter(Boolean).every(r=>!r.errors.gsc&&r.gscThrough===r.end&&r.gscFrom===r.start&&r.nonBranded?.complete!==false);
+  kpi(search,A.nonBranded?.current,B?.nonBranded?.current,'',true,searchReady,true);
   explain(search,'search');
-  const pairs=[['Selected',A.nonBranded?.current],...(B?[['Comparison',B.nonBranded?.current]]:[])];
+  if(B&&searchReady){
+  const pairs=[['Selected',A.nonBranded?.current],['Comparison',B.nonBranded?.current]];
   const max=Math.max(1,...pairs.map(r=>r[1]||0));
   for(const [i,[name,n]] of pairs.entries()){
     search.append(node('small',name+' · '+fmt(n),'sub'));
     const bar=node('i',null,'meter'+(i?' priorbar':''));bar.style.width=100*(n||0)/max+'%';search.append(bar);
   }
-  search.append(node('small','Reported terms excluding Fragomen and WorkRight. Finalized through '+(A.gscThrough||'unavailable')+'.','sep sub'));
+  }
+  search.append(node('small','Excludes Fragomen and WorkRight.'+(A.gscThrough?' Finalized through '+dateText(A.gscThrough)+'.':''),'sep sub'));
   const ai=panel('AI assistant visits','third');
   kpi(ai,A.ai?.current,B?.ai?.current,'',true,complete,true);explain(ai,'ai');ranked(ai,'aiSources','Visits',{limit:3});
   byName(ai,A.aiSources,'current','visits',true);
@@ -558,12 +568,12 @@ function actionBreakdown(byPage){
   const bench=!byPage&&B&&A.benchmark;
   if(bench)benchmarkCaption(area,'ranking',since(A));
   if(!has(A)){area.append(node('p','Before tracking began for this selection.'));return}
-  if(partial(A)||partial(B)||B&&!has(B))area.append(node('p','Incomplete tracking window · Compare observed counts only. A dash means unavailable.','warn'));
+  if(partial(A)||partial(B)||B&&!has(B))area.append(node('p',i<0?'Tracking began on different dates by action. A dash means no measurement.':'Tracking began '+dateText(since(A))+'. A dash means no measurement.','sub'));
   const rows=join(items(A),items(B)).map(([k,a,b])=>({k,a,b,n:count(A,a),p:count(B,b)})).sort((x,y)=>y.n-x.n||(y.a?.visits||0)-(x.a?.visits||0));
   const unknown=rows.find(x=>!x.k)?.n||0,total=rows.reduce((s,x)=>s+x.n,0);
   insight(area,!total?'No actions recorded for this selection. Check tracking dates before comparing.':
    !byPage&&unknown>=total/2?fmt(unknown/total*100,1)+'% of observed events lack a reportable campaign. Check link tags before allocating spend.':
-   leader(rows.filter(x=>x.k).map(x=>[x.k,x.n]),'events')+(partial(A)?' Tracking covers only part of this window.':''));
+   leader(rows.filter(x=>x.k).map(x=>[x.k,x.n]),'events'));
   area.append(node('h3',byPage?total+' events on selected paths':(total-unknown)+' of '+total+' events with a named campaign'));
   if(!byPage)area.append(node('p',unknown+' without a publishable campaign name. Only named campaigns with events receive a rank.'));
   let rank=0,last=null;
@@ -715,7 +725,7 @@ function traffic(){
     const matches=join(A.queries,B?.queries,r=>r.term+'\n'+r.page).filter(([,a,b])=>key==='All terms'||/frag[ -]?omen|work[ -]?right/i.test((a||b).term)===(key==='Branded'));
     const terms=matches.map(([,a])=>a).filter(x=>x?.impressions>0).sort((a,b)=>b.impressions-a.impressions);
     const first=terms[0];
-    insight(area,first?'“'+first.term+'” → '+first.page+' had '+fmt(first.impressions)+' impressions and '+fmt(first.clicks)+' clicks ('+fmt(100*first.clicks/first.impressions,2)+'% CTR) among reviewed results.'+(A.gscThrough!==A.end?' Coverage is partial.':''):'No reviewed impressions available for this filter.');
+    insight(area,first?'“'+first.term+'” → '+first.page+' had '+fmt(first.impressions)+' impressions and '+fmt(first.clicks)+' clicks ('+fmt(100*first.clicks/first.impressions,2)+'% CTR) among reviewed results.':'No reviewed impressions available for this filter.');
     const metrics=[['Clicks','clicks',''],['Impressions','impressions',''],['CTR','ctr','%'],['Position','position','pos']];
     table(area,['Term / landing page',...metrics.flatMap(([label])=>B?[label,'Prior','Change']:[label])],matches.map(([,a,b])=>{
       const r=a||b,name=node('span',r.term);name.append(node('small',r.page,'sub'));
@@ -747,20 +757,28 @@ function content(){
   const pages=panel('Page performance');
   pages.append(node('p','Growth and engagement leaders require 30 visits per period. Categories are based on URL paths.'));
   segment(pages,'Page region',['All paths','US','UK','AU','Global'],(scope,region)=>{
-  segment(scope,'Content type',['All content',...new Set(rows.map(([,a,b])=>(a||b).type))],(area,type)=>{
+  scope.className='content-types';
+  const available=new Set(rows.filter(([,a,b])=>region==='All paths'||(a||b).market===region).map(([,a,b])=>(a||b).type));
+  const types=['All content',...Array.from(available).sort((a,b)=>Number(a==='Other pages')-Number(b==='Other pages')||a.localeCompare(b))];
+  switcher(scope,types,(area,type)=>{
     const filtered=rows.filter(([,a,b])=>(region==='All paths'||(a||b).market===region)&&(type==='All content'||(a||b).type===type)).sort((a,b)=>(b[1]?.sessions||0)-(a[1]?.sessions||0));
+    if(type==='Other pages'){
+      area.append(node('p','Home, services, company and other site pages outside the content categories above. One engaged visit can include several pages.','sub'));
+      const section=r=>r.family==='Unmatched'?'Other sections':r.family;
+      const pageName=r=>r.family==='Home'?r.market+' homepage':r.title||r.path;
+      const paths=filtered.sort((a,b)=>(b[1]?.engaged||0)-(a[1]?.engaged||0));
+      segment(area,'Site section',['All sections',...Array.from(new Set(paths.map(([,a,b])=>section(a||b)))).sort()],(target,family)=>{
+        const selected=paths.filter(([,a,b])=>family==='All sections'||section(a||b)===family);
+        insight(target,leader(selected.filter(([,a])=>a).map(([,a])=>[pageName(a),a.engaged]),'engaged visits'));
+        table(target,['Page','Engaged visits',...(B?['Prior','Change']:[]),'Region','Section'],selected.map(([k,a,b])=>[pathLink(k,pageName(a||b)),a?.engaged,...(B?[b?.engaged,delta(a?.engaged,b?.engaged)]:[]),(a||b).market,section(a||b)]),{search:true,bars:true});
+      });
+      return;
+    }
     const opportunity=filtered.map(([,a])=>a).filter(a=>a?.sessions>=30&&Number.isFinite(a.rate)).sort((a,b)=>a.rate-b.rate)[0];
     insight(area,opportunity?'Lowest engagement among pages with 30+ visits in this selection · '+opportunity.path+' ('+fmt(100*opportunity.rate,1)+'% of '+fmt(opportunity.sessions)+' visits). Review the entry experience.':'No selected page has 30 measured visits for an engagement review.');
     const labels=[['Visits','sessions',''],['Engaged visits','engaged',''],['Engagement rate','rate','%'],['Avg. time','time','s']];
     table(area,['Page',...labels.flatMap(([n])=>B?[n,'Prior','Change']:[n])],filtered.map(([path,a,b])=>[pathLink(path,(a||b).title),...labels.flatMap(([,field,u])=>[numberCell(a?.[field],u),...(B?[numberCell(b?.[field],u),delta(a?.[field],b?.[field],u)]:[])])]),{bars:true,search:true});
-  });
-  });
-  const other=panel('Inside Other pages');
-  other.append(node('p','The category total counts each engaged session once. A session can visit several pages, so these rows overlap.'));
-  const paths=rows.filter(([,a,b])=>(a||b).type==='Other pages').sort((x,y)=>(y[1]?.engaged||0)-(x[1]?.engaged||0));
-  segment(other,'Page family',['All families',...new Set(paths.map(([,a,b])=>(a||b).family))],(area,family)=>{
-    insight(area,leader(paths.filter(([,a])=>a&&(family==='All families'||a.family===family)).map(([k,a])=>[k,a.engaged]),'engaged visits'));
-    table(area,['Path','Engaged visits',...(B?['Prior']:[]),'Region','Family'],paths.filter(([,a,b])=>family==='All families'||(a||b).family===family).map(([k,a,b])=>[k,a?.engaged,...(B?[b?.engaged]:[]),(a||b).market,(a||b).family]),{search:true,bars:true,limit:6});
+  },0,'Content type');
   });
   if(B)comparison(panel('Largest traffic declines','half'),'Page','Visits',rankedPages.filter(r=>growth(r)<0).sort((a,b)=>(a[1].sessions-a[2].sessions)-(b[1].sessions-b[2].sessions)).slice(0,5).map(([path,a,b])=>[pathLink(path),a.sessions,b.sessions]));
   comparison(panel('Content types',B?'half':''),'Type','Engaged visits',join(A.types,B?.types).map(([key,a,b])=>[key,a?.engaged,b?.engaged]));
@@ -773,7 +791,7 @@ function leads(){
   for(const [key,name] of Object.entries(markets)){
     const item=r=>r?.regions?.find(m=>m.market===key),box=panel(name,'third');
     kpi(box,item(A)?.count,item(B)?.count,'',true,A.start>=A.firstFullDay&&(!B||B.start>=B.firstFullDay));
-    box.append(node('small',A.end<A.trackingStart?'Before tracking':A.start<A.firstFullDay?'Partial · since Dec 10':'Full tracking window','sub'));
+    if(A.start<A.firstFullDay)box.append(node('small','Tracking began '+dateText(A.trackingStart),'sub'));
     const tests=item(A)?.tests;
     insight(box,attempt(A,item(A)?.count));
     if(tests)box.append(node('small',fmt(tests)+' QA '+(tests===1?'test':'tests')+' excluded','sub'));
@@ -807,21 +825,21 @@ function health(){
   reviewList();
   const coverage=r=>['ga4','gsc'].map(key=>{
     const first=r[key+'From'],last=r[key+'Through'];
-    return [key==='ga4'?'GA4':'Search Console',r.errors[key]?'Connection error':!first?'No rows':first>r.start||last<r.end?'Partial':'Covered',first,last,localTime(r.sourceChecks?.[key])];
+    return [key==='ga4'?'GA4':'Search Console',r.errors[key]?'Connection error':!first||!last?'No rows':first>r.start&&last<r.end?'Within range':first>r.start?'Later start':last<r.end?'Through '+dateText(last):'Covered',first,last,localTime(r.sourceChecks?.[key])];
   });
   for(const [i,r] of [A,B].filter(Boolean).entries()){
     const box=panel(i?'Comparison coverage':'Selected coverage',B?'half':'');
     const gaps=coverage(r).filter(row=>row[1]!=='Covered');
-    insight(box,gaps.length?'Check '+gaps.map(row=>row[0]+' ('+row[1].toLowerCase()+')').join(' and ')+' before comparing periods.':'Both sources span the selected dates. Check individual event start dates separately.');
+    insight(box,gaps.length?gaps.map(([name,status,first,last])=>first&&last&&status!=='Connection error'?name+' reports '+dateText(first)+' to '+dateText(last)+'.':name+' · '+status+'.').join(' '):'Both sources span the selected dates.');
     table(box,['Source','Status','From','Through','Checked PT'],coverage(r));
     box.append(node('p','Dates show the first and last observations returned in this window.','sep'));
   }
   const dates=panel('Tracking timeline');
-  const status=(r,since)=>r.end<since?'Before tracking':r.start<=since?'Partial':'Tracked';
+  const status=(r,since)=>r.end<since?'Before tracking':r.start<=since?'Since '+dateText(since):'Tracked';
   table(dates,['Form or action','Tracking began','Selected',...(B?['Comparison']:[])],[['Webinar and newsletter','2026-11-25'],['Guide and assessment','2026-11-26'],...Object.entries(markets).map(([k,name])=>[name+' · '+(k==='US'?'3481':'3586'),'2026-12-10'])].map(([n,s])=>[n,s,status(A,s),...(B?[status(B,s)]:[])]));
   dates.append(node('p','Get Started · Production checks on December 10 and 14. First full day December 11, 2026.','sep'));
   const tracked=['2026-11-25','2026-11-26','2026-12-10'].filter(s=>A.start>s&&(!B||B.start>s)).length;
-  insight(dates,tracked+' of 3 rollout groups have full date coverage across the requested periods.');
+  insight(dates,tracked===3?'All tracked actions span the requested dates.':'Counts start on the dates below. Comparisons require two fully tracked periods.');
   migrationPanel();
   const checks=panel('Traffic quality');
   comparison(checks,'Source','Sessions',[['Direct',A.direct?.count,B?.direct?.count],['No named campaign',A.untagged?.count,B?.untagged?.count]]);
@@ -887,8 +905,8 @@ function show(data){
     if(r.stale||r.refreshFailed)warnings.push(label+' · saved data');
     if(r.start<'2026-03-06')warnings.push(label+' · GA4 coverage begins Mar 6, 2026');
     if(r.sourceChecks?.gsc&&!r.errors?.gsc&&!r.gscThrough)warnings.push(label+' · No finalized search data');
-    if(r.gscFrom&&r.gscFrom>r.start)warnings.push(label+' · Search begins '+dateText(r.gscFrom));
-    if(r.gscThrough&&r.gscThrough<r.end)warnings.push(label+' · Search through '+dateText(r.gscThrough));
+    if(tab!=='health'&&r.gscFrom&&r.gscFrom>r.start)warnings.push(label+' · Search begins '+dateText(r.gscFrom));
+    if(tab==='overview'&&r===B&&r.gscThrough&&r.gscThrough<r.end)warnings.push('Comparison · Search through '+dateText(r.gscThrough));
     for(const key of Object.keys(r.errors||{}))warnings.push(label+' · '+(key==='ga4'?'GA4':key==='campaigns'?'Automatic spike review':key==='automation'?'Automation review':key==='quality'?'Quality checks':'Search Console')+' unavailable');
   }
   const reports=[A,B].filter(Boolean);
@@ -1007,12 +1025,12 @@ function campaignTracking(current,prior){
  const rows=report?.rows||[],issues=rows.filter(r=>!r.campaign);
  const count=list=>list.reduce((n,r)=>n+r.sessions,0);
  const referrals=count(issues.filter(r=>r.medium==='referral'));
- insight(card,!report||report.partial?'Placement data is incomplete. Review the source inventory before drawing conclusions.':
+ insight(card,!report||current.errors.campaignReview?'Campaign detail is unavailable.':report.partial?'GA4 returned a subset of landing pages. Counts reflect the rows shown.':
   fmt(referrals)+' Fragomen referral sessions have no campaign name. Match them to placements before adding tags. Regular referrals may be valid.');
  const draft={url:'',source:'',medium:'email',campaign:'',link:''};
  switcher(card,['Overview','Missing UTMs','UTM Builder','Link Validator'],(area,name)=>{
   if(name==='UTM Builder'||name==='Link Validator')return linkTools(area,draft,name==='UTM Builder');
-  if(report?.partial||!report)area.append(node('p','Incomplete landing page detail. Results may be limited or unavailable.','warn'));
+
   if(name==='Overview'){
    if(checks){
     const total=checks.reduce((n,r)=>n+r.total,0),missing=checks.reduce((n,r)=>n+r.missing,0);
@@ -1023,7 +1041,7 @@ function campaignTracking(current,prior){
    if(checks&&count(rows.filter(r=>r.campaign))!==checks.reduce((sum,t)=>sum+t.total-t.missing,0))area.append(node('p','Landing page detail covers '+fmt(count(rows.filter(r=>r.campaign)))+' named sessions. GA4 totals above are reported separately.','warn'));
    if(rows.some(r=>r.campaign))table(area,['Campaign','Source','Medium','Landing page','Sessions'],rows.filter(r=>r.campaign).map(r=>[r.campaign,r.source,r.medium,r.landing,r.sessions]));
   }else{
-   area.append(node('h3',report&&!current.errors.campaignReview?fmt(count(issues))+' sessions to review'+(report.partial?' · partial':''):'Review unavailable'),node('p','These are sessions, not broken links. Check the original email, partner placement or QR before making changes. Never tag internal navigation.','sub'));
+   area.append(node('h3',report&&!current.errors.campaignReview?fmt(count(issues))+' sessions to review':'Review unavailable'),node('p','These are sessions, not broken links. Check the original email, partner placement or QR before making changes. Never tag internal navigation.','sub'));
    if(report&&!current.errors.campaignReview)table(area,['Source','Medium','Landing page','Sessions'],issues.map(r=>[r.source,r.medium,r.landing,r.sessions]),{search:true,empty:'No candidates found in the returned rows.'});
   }
  });

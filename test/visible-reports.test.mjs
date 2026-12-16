@@ -22,3 +22,15 @@ test('Activity preserves zero, prior-only counts and source errors',()=>{
  assert.equal(run(entry(0),[])[1][0][1],0);
  assert.equal(run([],entry(4))[1][0][2],4);
 });
+test('Content uses a single regional, icon-based filter with a nested site section breakdown',()=>{
+ assert.doesNotMatch(src,/Inside Other pages|segment\(scope,'Content type'/);
+ assert.match(src,/switcher\(scope,types/);
+ assert.match(src,/segment\(area,'Site section'/);
+ for(const name of ['Blog posts','Webinars','Guides','Product pages','Resource library','Other pages','All content'])assert.ok(src.slice(src.indexOf('const segmentIcons'),src.indexOf('function switcher')).includes(name));
+});
+test('Dates qualify observed counts without repeated status labels',()=>{
+ assert.doesNotMatch(src,/['"]Partial['"]|Partial coverage|Coverage is partial|Incomplete tracking window/);
+ assert.match(src,/if\(B&&searchReady\)/);
+ assert.match(src,/if\(B&&valid\)/);
+ assert.match(src,/Connection error/);
+});

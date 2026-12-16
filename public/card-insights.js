@@ -32,7 +32,7 @@ export function trend(r,data,label){
   const unit=label.toLowerCase(),values=data.map(row=>row[1]),known=data.filter(row=>valid(row[1]));
   if(!known.length)return 'No measured '+unit+' in this window. Check the coverage dates before comparing.';
   if(r.stale||r.refreshFailed||r.errors?.ga4||r.covered===false||r.start<'2026-03-06'||(unit==='attempts'&&r.start<r.firstFullDay)||known.length!==data.length)
-    return 'Coverage is incomplete or saved. Review Data Health before interpreting changes.';
+    return 'Forecasts require a full series of current observations.';
   const high=Math.max(...values);
   if(!high)return 'No '+unit+' recorded in the observed window. Check tracking before drawing conclusions.';
   const daily=days(r)===values.length;
@@ -67,7 +67,7 @@ export function leader(pairs,unit='visits',share=false){
 export function attempt(r,n){
   if(!valid(n)||r.end<r.trackingStart)return 'No verified count. Select dates from '+r.firstFullDay+' onward.';
   const fullDays=Math.max(0,days({...r,start:r.firstFullDay}));
-  if(r.start<r.firstFullDay)return 'Only '+fullDays+' of '+days(r)+' days had full tracking. Avoid a full-period comparison.';
+  if(r.start<r.firstFullDay)return 'Tracking spans '+fullDays+' full days in this period.';
   if(!n)return 'No measured attempts. Check form traffic and tracking before inferring demand.';
   return num(n)+' recorded over '+days(r)+' days. Confirm accepted requests separately in Marketo.';
 }

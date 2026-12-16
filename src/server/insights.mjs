@@ -9,10 +9,10 @@ const namedMonth=d=>new Date(d).toLocaleDateString('en-US',{month:'short',year:'
 function change(a,b,A,B,label,unique=false,search=false){
  const valid=search?searchOK:available;
  if(A.errors?.[search?'gsc':'ga4'])return label+' are unavailable for this period.';
- if(!valid(A))return 'Coverage is incomplete, so the dashboard cannot assess the trend.';
+ if(!valid(A))return search?'Trends use finalized search data for the entire period.':'Trends require a full period of GA4 data.';
  if(!Number.isFinite(a))return 'No measured value is available.';
  if(!B)return ({'Unique visitors':'Each visitor is counted once across the selected dates.','Visits':'A visitor can make several visits to the website.','Pageviews':'Pageviews include repeat views of the same page.','AI assistant visits':'These visits came from recognized AI assistants.','Non-branded clicks':'These clicks came from reported searches without brand terms.'})[label];
- if(!valid(B)||!Number.isFinite(b))return 'The comparison period lacks complete data.';
+ if(!valid(B)||!Number.isFinite(b))return 'Trends require two fully measured periods.';
  const unequal=days(A)!==days(B);
  if(unique&&unequal)return 'Choose equal periods to compare unique visitors.';
 
@@ -55,7 +55,7 @@ export function insights(A,B){
    }
  }
  if(!available(A)){
-   out.highlights.push('GA4 coverage is incomplete. Check Data Health before interpreting traffic.');
+   out.highlights.push('See Data Health for the dates reported by GA4.');
    return out;
  }
  const {sessions:n,engaged}=A.current,lead=A.topCampaigns?.[0];
