@@ -13,7 +13,7 @@ test('Overview benchmarks respect source coverage, rollout dates and calendar bo
  const RealDate=Date,original=globalThis.fetch;
  globalThis.Date=class extends RealDate{constructor(...args){super(...(args.length?args:['2029-01-01T12:00:00Z']))}};
  t.after(()=>{globalThis.fetch=original;globalThis.Date=RealDate});
- let gap=false,failSearch=false,clicks=7;
+ let gap=false,failSearch=false,clicks=7,aiMonths=2,mismatch=false,partialRanking=false;
  const read=async(start,mode='previous')=>{
   const url='https://example.org/api/period?tab=overview&start='+start+'&end='+start+'&compareStart=2026-11-01&compareEnd=2026-11-01&compareMode='+mode;
   const res=await period(new Request(url),config);
@@ -35,7 +35,14 @@ test('Overview benchmarks respect source coverage, rollout dates and calendar bo
      const {startDate,endDate}=r.dateRanges[0];
      const ds=calendar(startDate,endDate);
      switch(r.dimensions[0]?.name){
-       case 'yearMonth':return {rows:[...new Set(ds.map(d=>d.slice(0,7).replace('-','')))].map(m=>row([m],[100,150,200,50]))};
+       case 'yearMonth':{
+         const months=[...new Set(ds.map(d=>d.slice(0,7).replace('-','')))];
+         return {rows:r.metrics.length===1?months.slice(0,aiMonths).map(m=>row([m],[12])):months.map(m=>row([m],[100,150,200,50]))};
+       }
+       case 'sessionCampaignName':{
+         if(r.dimensions[1]?.name!=='eventName'||ds.length===1)return {};
+         return {metadata:{dataLossFromOtherRow:partialRanking},rows:[row(['news','assessment_complete'],[mismatch?3:6]),row(['(not set)','assessment_complete'],[3])]};
+       }
        case 'date':return {rows:ds.slice(gap&&ds.length>1?1:0).map(d=>row([d.replaceAll('-','')],[10,15,20,5]))};
        case 'dateHourMinute':return {rows:[['us',6],['au',1]].map(([code,n])=>row([ds[0].replaceAll('-','')+'1122','/'+code+'/get-started','news','email','Email','desktop'],[n]))};
        case 'eventName':return {rows:[row(['assessment_complete'],[9])]};
@@ -47,17 +54,25 @@ test('Overview benchmarks respect source coverage, rollout dates and calendar bo
  const nov=await read('2026-11-17');
  assert.match(nov.insights.baseline.search,/2.3 clicks\/month/);
  assert.equal(nov.current.history.regions,undefined);
+ assert.equal(nov.current.history.ai,24);
+ assert.equal(nov.current.history.ranking,null);
+ aiMonths=0;
  const mar=await read('2027-03-31');
  assert.equal(mar.current.history.regions,undefined);
  assert.equal(mar.current.history.actions['Assessments completed'],9);
+ assert.equal(mar.current.history.ai,0);
+ assert.deepEqual(mar.current.history.ranking,[{name:'news',values:[0,6,0,0,null]},{name:null,values:[0,3,0,0,null]}]);
  const apr=await read('2027-04-01');
  assert.deepEqual(apr.current.benchmark,{start:'2027-01-01',end:'2027-03-31'});
  assert.deepEqual(apr.current.history.regions,{US:6,UK:0,AU:1});
+ assert.deepEqual(apr.current.history.ranking,[{name:'news',values:[0,6,0,0,7]},{name:null,values:[0,3,0,0,0]}]);
  const off=await read('2027-04-01','off');
  assert.equal(off.current.benchmark,undefined);assert.deepEqual(off.insights.baseline,{});
  gap=true;
  const incomplete=await read('2027-04-02');
- assert.equal(incomplete.current.history.regions,undefined);
+ assert.equal(incomplete.current.history,null);
+ assert.equal(incomplete.insights.baseline.ai,undefined);
+ assert.equal(incomplete.insights.baseline.users,undefined);
  assert.match(incomplete.insights.baseline.search,/unavailable/);
  gap=false;failSearch=true;
  const unavailable=await read('2027-04-03');
@@ -68,4 +83,12 @@ test('Overview benchmarks respect source coverage, rollout dates and calendar bo
  assert.equal(leap.current.benchmark.end,'2028-02-29');
  assert.equal(leap.current.searchHistory.search,0);
  assert.match(leap.insights.baseline.search,/0 clicks\/month/);
+ mismatch=true;
+ const inconsistent=await read('2027-04-04');
+ assert.equal(inconsistent.current.history.ranking,null);
+ assert.equal(inconsistent.current.history.actions['Assessments completed'],9);
+ mismatch=false;partialRanking=true;
+ const partial=await read('2027-04-05');
+ assert.equal(partial.current.history.ranking,null);
+ assert.equal(partial.current.history.sessions,450);
 });

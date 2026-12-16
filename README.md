@@ -1,6 +1,6 @@
-# Fragomen WorkRight · Performance V4
+# Fragomen WorkRight · Performance V5 · local review
 
-Astro 7 migration of GPT Sites revision d8185c8. The original four-report GitHub handoff is preserved at tag `backup/pre-astro-v4-20261215` (9b76b49). GPT Sites is independent and stays live. This branch does not publish to Webflow.
+Astro 7 migration of GPT Sites revision d8185c8. The original four-report GitHub handoff is preserved at tag `backup/pre-astro-v4-20261215` (9b76b49). The separate GPT Sites API returned data anonymously on December 16. Obtain approval to restrict or retire it and retest. This branch does not publish to Webflow.
 
 ## Local verification
 
@@ -15,7 +15,7 @@ Use Node 24 (tested on 24.17.0) and npm. Run `npm ci` and `npm test`. Tests use 
 
 GET {mount}/api/period accepts tab (overview, traffic, content, leads or health), start, end, compareMode (previous, year, month, custom or off) and explicit compareStart and compareEnd when enabled. Use ISO dates and 1–366 completed Pacific days per interval. Traffic supports country, site and device. Returns current, comparison and compareMode. Check each interval's errors even on HTTP 200.
 
-GA4 property 526321443 supplies all reports. Search Console uses finalized data for https://www.fragomenworkright.com/ in Overview, Traffic and Health. Only reviewed terms are returned. Search totals remain independent of GA4 segmentation. Get Started counts Marketo submission attempts. The December 10 and 14 QA deductions follow V4. Recheck the minute-based Dec 14 exclusions against source evidence before public release.
+GA4 property 526321443 supplies all reports. Search Console uses finalized data for https://www.fragomenworkright.com/ in Overview, Traffic and Health. Only reviewed terms are returned. Search totals remain independent of GA4 segmentation. Get Started counts Marketo submission attempts. The December 10 and 14 commercial QA deductions require the documented minute, market and Tag Assistant referral. Other action totals may include QA. The reviewed November 17 – December 14 window identifies two such signups.
 
 ## Webflow Cloud handoff
 
@@ -31,3 +31,12 @@ Both local mounts tested with live read-only Google APIs. The default Nov 17–D
 Supply WR_GATE_CONFIG as a private server secret per environment. Pipe a single password from a password manager into node scripts/create-gate.mjs and send its output directly to secret storage. Never commit or log either value. The secret contains a salted PBKDF2 verifier and a random HMAC key. Rotate the complete secret and restart all instances to revoke all sessions. The smoke test uses a separate generated configuration.
 
 The shared password form issues a signed, mount-scoped HttpOnly cookie for 24 hours. HTTPS is required outside loopback. Sign-out clears the cookie and revokes the token on that process. Failed attempts are limited per address and process. Distributed throttling and immediate cross-instance revocation need an edge rule and shared state. Verify the Cloud runtime supports the configured PBKDF2 cost, client IP, same-origin POST, cookies, uncached HTML and API before release. Test both mounts and the separate GPT Sites copy. Public static files contain no reports.
+
+
+## V5 release checks · 2026-12-16
+
+Local build only. Keep authentication enabled for page and API routes. POST to {mount}/api/check-link requires an authenticated same-origin JSON request with a public tagged WorkRight URL. It uses HEAD with a bounded redirect chain. Verify the Cloud proxy forwards the expected request origin and length. QR generation runs locally.
+
+The Content tab accepts date-matched aggregate CSV files in All traffic. Files are discarded on refresh. Use only normalized public paths without queries. Request type previews never change server attribution. Review and provider checks live in browser storage. Use roles and opaque issue IDs only. Do not enter customer information. Download the checklists before changing browsers.
+
+Run the test suite and build locally. Check the five reports, gate, API and links at the real Cloud mount after authorization. Validate the approved replacement identity in a separate restricted preview before retiring an OAuth grant. Keep the signed-out response check and source coverage check separate.

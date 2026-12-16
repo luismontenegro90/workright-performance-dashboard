@@ -40,10 +40,14 @@ test('API computes historical monthly averages and keeps comparisons isolated',a
   return Response.json({reports:requests.map(q=>{
     const row=(d,m)=>({dimensionValues:d.map(value=>({value})),metricValues:m.map(n=>({value:String(n)}))});
     if(q.dimensions[0]?.name==='yearMonth'){
-      span=q.dateRanges[0];return {rows:['202601','202602','202603'].map(v=>row([v],[120,240,360,80]))};
+      span=q.dateRanges[0];return {rows:['202608','202609','202610'].map(v=>row([v],[120,240,360,80]))};
     }
     if(!q.dimensions.length)return {rows:[row([],[100,200,300,40])]};
-    if(q.dimensions[0].name==='date')return {rows:[row(['20261124'],[100,200,300,40])]};
+    if(q.dimensions[0].name==='date'){
+      const {startDate,endDate}=q.dateRanges[0],rows=[];
+      for(let t=Date.parse(startDate);t<=Date.parse(endDate);t+=86400000)rows.push(row([new Date(t).toISOString().slice(0,10).replaceAll('-','')],[100,200,300,40]));
+      return {rows};
+    }
     return {};
   })});
  };

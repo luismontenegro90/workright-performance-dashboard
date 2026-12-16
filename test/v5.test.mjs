@@ -37,7 +37,9 @@ test('action reporting preserves totals, hides sensitive labels, removes QA and 
   return Response.json({reports:JSON.parse(body).requests.map(q=>{
    const d=q.dimensions.map(t=>t.name).join(',');
    if(d==='eventName')return rows([[actions],3]);
-   if(d==='dateHourMinute,pagePath,sessionCampaignName,sessionSourceMedium,sessionDefaultChannelGroup,deviceCategory')return rows([['202612141011','/us/get-started','a','example','Direct','desktop'],2]);
+   if(d==='dateHourMinute,pagePath,sessionCampaignName,sessionSourceMedium,sessionDefaultChannelGroup,deviceCategory')return rows(
+    [['202612141011','/us/get-started','a','example / email','Email','desktop'],1],
+    [['202612141011','/us/get-started','(referral)','tagassistant.google.com / referral','Referral','desktop'],1]);
    if(d==='sessionCampaignName,eventName')return rows([['a',actions],2],[['(not set)',actions],1]);
    if(d==='pagePath,eventName')return rows([['/us/home',actions],2],[['/bad?private',actions],mismatch?2:1]);
    return {};
@@ -53,4 +55,33 @@ test('action reporting preserves totals, hides sensitive labels, removes QA and 
  mismatch=true;
  assert.equal((await load('leads','2026-12-11')).current.actionPages,null);
  }finally{global.fetch=original}
+});
+
+test('Only the six verified commercial tests are removed, once per PT minute and market',async t=>{
+ const config={GA4_READONLY_OAUTH:JSON.stringify({client_id:'stub',client_secret:'stub',refresh_token:'stub'})};
+ const audited='2026-11-17';
+ const load=async(tab,start=audited,quality='all')=>(await (await period(new Request('https://example.org/api/period?tab='+tab+'&start='+start+'&end=2026-12-14&quality='+quality+'&compareMode=off'),config)).json()).current;
+ const qa='tagassistant.google.com / referral';
+ const hit=(stamp,market,src=qa,n=1,device='desktop')=>({dimensionValues:[stamp,'/'+market+'/get-started',src===qa?'(referral)':'newsletter',src,src===qa?'Referral':'Email',device].map(value=>({value})),metricValues:[{value:String(n)}]});
+ const rows=[
+  hit('202612100621','us'),hit('202612141011','us','news / email'),hit('202612141011','uk'),
+  hit('202612100620','us'),hit('202612100720','uk'),hit('202612100721','au'),
+  hit('202612141011','us',qa,2),hit('202612141013','uk'),hit('202612141015','au'),
+  hit('202612141011','us',qa,1,'mobile')
+ ];
+ t.mock.method(globalThis,'fetch',async(url,{body})=>{
+  if(url.includes('oauth2'))return Response.json({access_token:'stub',expires_in:3600});
+  const {requests}=JSON.parse(body);
+  return Response.json({reports:requests.map(q=>q.dimensions[0]?.name==='dateHourMinute'?{rows}:{})});
+ });
+ const note='QA review · One newsletter signup and one webinar registration came through Tag Assistant. Both remain in these event totals.';
+ const a=await load('overview'),b=await load('leads');
+ assert.equal(a.qaReview,note);assert.equal(b.qaReview,note);
+ assert.equal(a.getStarted.tests,6);assert.equal(a.getStarted.count,5);
+ assert.deepEqual(b.regions.map(r=>[r.tests,r.count]),[[2,4],[2,1],[2,0]]);
+ assert.equal(b.campaigns.find(r=>r.campaign==='newsletter').count,1);
+ assert.equal(b.actionPages.reduce((s,r)=>s+r.values[4],0),5);
+ assert.equal(a.ranking.reduce((s,r)=>s+r.values[4],0),5);
+ assert.equal((await load('overview','2026-11-18')).qaReview,undefined);
+ assert.equal((await load('overview',audited,'filtered')).qaReview,undefined);
 });

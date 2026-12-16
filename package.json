@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@astrojs/node": "11.2.0",
-    "astro": "7.5.1"
+    "astro": "7.5.1",
+    "qrcode-generator": "^2.0.4"
   },
   "devDependencies": {
     "playwright": "1.61.1"

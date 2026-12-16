@@ -1,4 +1,5 @@
 ---
+import qrUrl from "qrcode-generator?url";
 import logo from "../brand.mjs";
 export const prerender = false;
 const mount = import.meta.env.BASE_URL.replace(/\/$/,'');
@@ -6,7 +7,7 @@ Astro.response.headers.set('X-Robots-Tag','noindex, nofollow');
 Astro.response.headers.set('Referrer-Policy','no-referrer');
 ---
 <!doctype html>
-<html lang="en" data-session-ttl={Astro.locals.remaining} data-mount={mount}><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WorkRight · Performance V5</title><link rel="stylesheet" href={mount + "/style.css"}></head>
+<html lang="en" data-session-ttl={Astro.locals.remaining} data-mount={mount} data-qr={qrUrl}><head><meta name="robots" content="noindex,nofollow"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>WorkRight · Performance V5</title><link rel="stylesheet" href={mount + "/style.css"}></head>
 <body><header><div class="limit row"><img alt="Fragomen WorkRight" src={logo}><span class="brand">Website performance</span><div class="row end tools"><button id="pdf">Print / PDF</button><form method="post" id="logout"><button name="action" value="logout">Sign out</button></form></div></div></header>
 <main class="limit"><nav aria-label="Dashboard sections"></nav>
 <form id="controls"><div class="row">
@@ -14,8 +15,9 @@ Astro.response.headers.set('Referrer-Policy','no-referrer');
 <div class="row" id="primaryDates" hidden><label>From<input type="date" id="start"></label><label>Through<input type="date" id="end"></label></div>
 <label>Compare with<select id="compareMode"><option value="previous">Previous period</option><option value="year">Same period last year</option><option value="month">Previous calendar month</option><option value="custom">Custom dates</option><option value="off">Comparison off</option></select></label>
 <div class="row" id="secondaryDates" hidden><label>From<input type="date" id="compareStart"></label><label>Through<input type="date" id="compareEnd"></label></div><button id="apply" hidden>Apply dates</button>
+<label>Traffic quality<select id="quality"><option value="all">All traffic</option><option value="filtered">Filtered · preview</option><option value="suspect">Suspicious only</option></select></label>
 <div class="row end" id="filters" hidden><label>Visitor country<select id="country"><option value="">All countries</option></select></label><label>Site entry<select id="site"><option value="">All entries</option><option>US</option><option>UK</option><option>AU</option><option>Global home</option><option>Other pages</option></select></label><label>Device<select id="device"><option value="">All devices</option><option>desktop</option><option>mobile</option><option>tablet</option><option>smart tv</option></select></label></div></div>
 <div role="alert" id="validation"></div></form>
 <div class="title row"><div><h1 id="heading"></h1><div class="row" id="dates"></div></div><div class="end" id="status" role="status"></div></div>
 <div id="report" class="grid"></div><footer>Fragomen WorkRight · GA4 &amp; Google Search Console · Pacific time</footer>
-</main><dialog><button id="close">Close ×</button><div id="expanded"></div></dialog><script is:inline src={mount + "/app.js"}></script></body></html>
+</main><dialog><button id="close">Close ×</button><div id="expanded"></div></dialog><script is:inline type="module" src={mount + "/app.js"}></script></body></html>
