@@ -1,4 +1,5 @@
-import {pbkdf2Sync,randomBytes} from 'node:crypto';
+import {deriveVerifier} from '../src/server/verifier.mjs';
+import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {once} from 'node:events';
@@ -11,7 +12,7 @@ for(const k of ['GA4_READONLY_OAUTH','GSC_READONLY_OAUTH']){
   delete process.env[k];
 }
 const password=randomBytes(32).toString('hex'),salt=randomBytes(16).toString('hex');
-env.WR_GATE_CONFIG=JSON.stringify({salt,hash:pbkdf2Sync(password,salt,600000,32,'sha256').toString('hex'),key:randomBytes(32).toString('hex')});
+env.WR_GATE_CONFIG=JSON.stringify({salt,version:2,hash:await deriveVerifier(password,salt,2),key:randomBytes(32).toString('hex')});
 const server=spawn(process.execPath,['dist/server/entry.mjs'],{env,stdio:['ignore','pipe','inherit']});
 let browser;
 try {

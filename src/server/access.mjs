@@ -1,3 +1,4 @@
+import {deriveVerifier} from './verifier.mjs';
 import {gate} from './gate.mjs';
 const utf=new TextEncoder(),bytes=s=>utf.encode(s),hex=b=>Array.from(new Uint8Array(b),n=>n.toString(16).padStart(2,'0')).join('');
 const random=()=>hex(crypto.getRandomValues(new Uint8Array(16)));
@@ -8,9 +9,7 @@ function equal(a,b){
  return !mismatch;
 }
 async function passwordMatches(password,config){
- const key=await crypto.subtle.importKey('raw',bytes(password),'PBKDF2',false,['deriveBits']);
- const result=await crypto.subtle.deriveBits({name:'PBKDF2',salt:bytes(config.salt),iterations:600000,hash:'SHA-256'},key,256);
- return equal(config.hash,hex(result));
+ return equal(config.hash,await deriveVerifier(password,config.salt,config.version));
 }
 async function sign(config,scope,payload){
  const key=await crypto.subtle.importKey('raw',bytes(config.key),{name:'HMAC',hash:'SHA-256'},false,['sign']);
