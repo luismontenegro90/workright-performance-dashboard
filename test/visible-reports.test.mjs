@@ -10,7 +10,7 @@ test('Shared dashboard omits unsupported reports and keeps the measured actions'
 test('Activity preserves zero, prior-only counts and source errors',()=>{
  const render=new Function('A','B','panel','table','actionBreakdown','node','byName',
   src.slice(src.indexOf('function join('),src.indexOf('function numberCell('))+
-  src.slice(src.indexOf('function activity('),src.indexOf('function reviewList('))+'activity()');
+  src.slice(src.indexOf('function activity('),src.indexOf('function monthlyGuide('))+'activity()');
  const run=(current,prior)=>{
   let cards=0,rows=[];
   render({intent:current},{intent:prior},()=>{cards++;return {append(){}}},(_,h,r)=>rows=r,()=>{},()=>{},()=>{});
@@ -33,4 +33,11 @@ test('Dates qualify observed counts without repeated status labels',()=>{
  assert.match(src,/if\(B&&searchReady\)/);
  assert.match(src,/if\(B&&valid\)/);
  assert.match(src,/Connection error/);
+});
+test('Monthly guide replaces the QA workflows and hides unavailable benchmark notices',()=>{
+ assert.match(src,/How to review the month/);
+ assert.doesNotMatch(src,/Building history|First eligible report|Form migration checks|Start timer|Export review CSV/);
+ const hasAverage=new Function('A','B',src.slice(src.indexOf('function averageFor('),src.indexOf('function benchmarkCaption('))+"return !!averageFor('regions')");
+ assert.equal(hasAverage({benchmark:{},history:{regions:{US:null}}},{}),false);
+ assert.equal(hasAverage({benchmark:{},history:{regions:{US:0}}},{}),true);
 });

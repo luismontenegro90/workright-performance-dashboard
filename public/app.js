@@ -1,7 +1,7 @@
 'use strict';
 import {benchmark,campaignTotal,eligible,isMonth} from './benchmarks.js';
 import {checked} from './utm.js';
-import {trend as readTrend,leader,attempt} from './card-insights.js';
+import {trend as readTrend,leader,attempt} from './card-insights.js?v=dec16b';
 
 function insight(box,message,method){
   const card=box.closest('article')||box;
@@ -180,7 +180,7 @@ function csv(title,headers,rows){
   const a=node('a');a.download=title.toLowerCase().replace(/[^a-z0-9]+/g,'-')+'-'+A.start+'.csv';
   a.href=URL.createObjectURL(new Blob(['\ufeff',body],{type:'text/csv;charset=utf-8'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000);
 }
-function table(box,headers,rows,{limit=10,bars=false,search=false,empty='No records for these dates.'}={}){
+function table(box,headers,rows,{limit=10,bars=false,search=false,summary=null,empty='No records for these dates.'}={}){
   const tools=node('div',null,'row table-tools'),wrap=node('div',null,'wrap'),t=node('table'),head=t.createTHead().insertRow(),body=t.createTBody(),pager=node('div',null,'row pagination');
   const title=box.closest('article')?.querySelector('h2')?.textContent||'Report';
   t.setAttribute('aria-label',title+' · '+headers[0]);
@@ -207,7 +207,7 @@ function table(box,headers,rows,{limit=10,bars=false,search=false,empty='No reco
       const tr=body.insertRow();
       row.forEach((item,i)=>{
         const td=tr.insertCell();
-        td.dataset.label=fullHeaders[i];
+        td.dataset.label=fullHeaders[i];td.hidden=head.cells[i].hidden;
         if(['Covered','Tracked'].includes(item))td.className='up';
         if(['Connection error','Unverified'].includes(item))td.className='warn';
         if(item==='Connection error')td.className='down';
@@ -244,13 +244,28 @@ function table(box,headers,rows,{limit=10,bars=false,search=false,empty='No reco
     const input=node('input');input.type='search';input.placeholder='Search '+headers[0].toLowerCase().replace(' / ',' or ');input.setAttribute('aria-label',input.placeholder);
     input.oninput=()=>{list=rows.filter(r=>r.some(x=>String(text(x)).toLowerCase().includes(input.value.toLowerCase())));reorder()};tools.append(input);
   }
+  if(summary&&headers.length>summary.length){
+    let expanded=false;
+    const toggle=button('Show all metrics',()=>{expanded=!expanded;applyColumns()});
+    function applyColumns(){
+      toggle.textContent=expanded?'Show summary':'Show all metrics';
+      toggle.setAttribute('aria-pressed',String(expanded));
+      const hide=i=>!expanded&&!summary.includes(i);
+      [...head.cells].forEach((el,i)=>{el.hidden=hide(i);compactSort.options[i+1].hidden=hide(i)});
+      if(sort>=0&&hide(sort)){head.cells[sort].removeAttribute('aria-sort');sort=-1;compactSort.value='';direction.disabled=true;list=rows.filter(row=>!search||row.some(x=>String(text(x)).toLowerCase().includes(tools.querySelector('input').value.toLowerCase())));page=0}
+      draw();sizeTable();
+    }
+    tools.append(toggle);
+    queueMicrotask(applyColumns);
+  }
   const download=button('CSV ↓',()=>csv(title,fullHeaders,list.map(r=>r.map(text))));
   download.className='end';download.setAttribute('aria-label','Download '+title+' CSV');tools.append(download);
   wrap.append(t);box.append(tools,sorting,wrap,pager);
   const sizeTable=()=>{
     const tableWidth=wrap.clientWidth||wrap.closest('article')?.clientWidth;
     if(!tableWidth)return;
-    const limit=headers.length>9?1130:headers.length>6?820:headers.length>=5?(headers.includes('Checked PT')?540:480):headers.includes('Next action')?640:340;
+    const columns=[...head.cells].filter(h=>!h.hidden).length;
+    const limit=columns>9?1130:columns>6?820:columns>=5?(headers.includes('Checked PT')?540:480):headers.includes('Next action')?640:340;
     const compact=tableWidth<limit;
     wrap.classList.toggle('stacked',compact);
     sorting.classList.toggle('active',compact&&rows.length>1);
@@ -425,14 +440,14 @@ function benchmarkCell(n,sum){
  return cell;
 }
 function averageFor(group){
- if(!B||!A.benchmark)return null;
+ if(!B||!A.benchmark||!Object.values(A.history?.[group]||{}).some(Number.isFinite))return null;
  return (key,n)=>benchmarkCell(n,A.history?.[group]?.[key]);
 }
 function benchmarkCaption(box,group,since){
  if(!B||!A.benchmark||!since)return;
  const first=eligible(since),waiting=A.start<first;
- if(waiting)return;
-  const message=!A.history?.[group]?'Complete history unavailable.':isMonth(A)?'Change vs. monthly average.':'Change compares daily averages.';
+ if(waiting||!A.history?.[group]||(group!=='ranking'&&!averageFor(group)))return;
+  const message=isMonth(A)?'Change vs. monthly average.':'Change compares daily averages.';
  const note=node('div',null,'wr-average');
  note.append(node('strong','3-month average'),node('small',benchDates(),'sub'),node('span',message,'sub'));
  box.append(note);
@@ -555,8 +570,8 @@ function actionBreakdown(byPage){
  const field=byPage?'actionPages':'ranking',box=panel(byPage?'Actions by page':'Campaigns by tracked actions');
  if(!A[field]||!A.actions){box.append(node('p','Breakdown unavailable or totals could not be reconciled.','warn'));return}
  const labels=[...A.actions.map(a=>a.name),'Get Started attempts'];
- box.append(node('p',byPage?'Page where the event occurred. The entry page may differ.':'GA4 session campaign · Event counts include repeats. Marketing review is pending.'),
- node('small','Guide requests since Nov 26, 2026 · Assessments since Nov 26 · Email signups since Nov 25 · Get Started since Dec 10. Only documented Get Started tests are excluded.','sub'));
+ box.append(node('p',byPage?'Page where the event occurred. The entry page may differ.':'Campaigns are ranked by recorded actions. One visitor can take several actions.'),
+ node('small','Guide requests since Nov 26, 2026 · Assessments since Nov 26 · Email signups since Nov 25 · Get Started since Dec 10. Documented Get Started tests are excluded.','sub'));
  if(A.qaReview)box.append(node('p',A.qaReview,'warn'));
  const display=(target,market)=>segment(target,'Action to compare',['All tracked actions',...labels],(area,label)=>{
   const i=labels.indexOf(label);
@@ -565,7 +580,7 @@ function actionBreakdown(byPage){
   const has=r=>r?.[field]&&r.end>=(i<0?'2026-11-25':since(r));
   const count=(r,row)=>!has(r)?null:!row?0:i<0?row.values.reduce((a,n)=>a+(n||0),0):row.values[i];
   const items=r=>r?.[field]?.filter(x=>!byPage||market==='All paths'||(x.name?.match(/^\/(us|uk|au)(?:\/|$)/)?.[1]?.toUpperCase()||(x.name?'Global':'Unknown'))===market);
-  const bench=!byPage&&B&&A.benchmark;
+  const bench=!byPage&&B&&A.benchmark&&A.start>=eligible(since(A))&&A.ranking.some(row=>Number.isFinite(campaignTotal(A,row.name,i)));
   if(bench)benchmarkCaption(area,'ranking',since(A));
   if(!has(A)){area.append(node('p','Before tracking began for this selection.'));return}
   if(partial(A)||partial(B)||B&&!has(B))area.append(node('p',i<0?'Tracking began on different dates by action. A dash means no measurement.':'Tracking began '+dateText(since(A))+'. A dash means no measurement.','sub'));
@@ -583,7 +598,7 @@ function actionBreakdown(byPage){
     if(n!==last){last=n;rank=index+1}
     const title=byPage?k||'Unknown page':!k?'Unattributed / withheld':(n?'#'+rank+'  ':'')+k;
     return [title,n,...(B?[p]:[]),...(bench?[benchmarkCell(partial(A)?null:n,campaignTotal(A,k,i))]:[]),...(!byPage?[a?.visits??0,...(B?[B[field]?b?.visits??0:null]:[])]:[]),...(i<0?a?.values||[...A.actions.map(t=>t.count===null?null:0),A.end<A.trackingStart?null:0]:[])];
-   }),{bars:true,limit:8,search:true,empty:'No recorded actions on these paths.'});
+   }),{bars:true,limit:8,search:true,summary:i<0?Array.from({length:2+Number(!!B)+Number(!!bench)+(byPage?0:1+Number(!!B))},(_,i)=>i):null,empty:'No recorded actions on these paths.'});
  });
  if(byPage)segment(box,'Page region',['All paths','US','UK','AU','Global','Unknown'],display);
  else display(box);
@@ -598,40 +613,29 @@ function activity(){
  box.append(node('p','Results reached follows Profile → Hygiene → Results. Step views include revisits. A dash means no measurement. Only recorded interactions are listed.'));
  const clicks=(A.intent??[]).filter(x=>x.key.startsWith('cta_')&&Number.isFinite(x.count));
  if(clicks.length)byName(box,clicks,'count','clicks');
- table(box,['Interaction','Events',...(B?['Prior']:[]),'GA4 event'],rows.map(([name,a,b])=>[name,a?.count,...(B?[b?.count]:[]),(a||b).key]),{bars:true});
+ table(box,['Interaction','Events',...(B?['Prior']:[]),'GA4 event'],rows.map(([name,a,b])=>[name,a?.count,...(B?[b?.count]:[]),(a||b).key]),{bars:true,summary:B?[0,1,2]:[0,1]});
 }
-function reviewList(){
- const box=panel('Monthly review · 10 minutes');
- box.append(node('p','Local to this browser. Record the owner and next action for any exception.'));
- const key='wr-review-'+A.start+'-'+A.end+(A.quality==='all'?'':'-'+A.quality);
- let state={};
- try{state=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
- const status=node('small','','sub'),tasks=['Check GA4 and Search Console dates','Verify internal traffic settings','Review unusual locations and spikes','Check email, partner and QR tags','Check US, UK and AU attempts and test exclusions','Assign unresolved issues'];
- const update=()=>{status.textContent=tasks.filter((_,i)=>state[i]).length+' / 6 reviewed · '+A.start+' – '+A.end;const next=tasks.find((_,i)=>!state[i]);insight(box,next?'Next check · '+next+'.':'All six checks are marked reviewed. Follow up on recorded exceptions.')};
- function control(parent,label,type,id){
-  const l=node('label'),input=node('input');input.type=type;
-  const prop=type==='checkbox'?'checked':'value';
-  input[prop]=state[id]??(type==='date'?pacificDate():type==='checkbox'?false:'');
-  state[id]=input[prop];
-  input.oninput=()=>{state[id]=input[prop];update();try{localStorage.setItem(key,JSON.stringify(state))}catch{status.textContent='Local storage unavailable'}};
-  l.append(input,document.createTextNode(label));if(type!=='checkbox')l.prepend(l.lastChild);
-  parent.append(l);
+function monthlyGuide(){
+ const box=panel('How to review the month','monthly-guide');
+ const steps=[
+  ['Choose dates','Select Last calendar month and compare with Previous period. Check the dates below. If Search Console ends earlier, compare search results only through the last available day.'],
+  ['Read traffic','Open Traffic & Channels. Look for the channel with the biggest change in visits. Check large peaks against email sends before assuming they came from automated traffic.'],
+  ['Explore content','In Content, choose a region and a content type. Look for pages with many visits and low engagement. Check the prior period before changing a page.'],
+  ['Review inquiries','Open Leads & Campaigns. Compare Get Started attempts by market. A form attempt can repeat, so use Marketo to confirm how many inquiries were accepted.'],
+  ['Check tracking','Return to Data Health. Check when tracking began and review campaign links without tags. If a source reports a connection error, retry before sharing results.']
+ ];
+ const nav=node('div',null,'row seg'),body=node('div',null,'guide-step');
+ nav.setAttribute('role','group');nav.setAttribute('aria-label','Monthly review steps');
+ body.setAttribute('aria-live','polite');
+ function showStep(index){
+  [...nav.children].forEach((b,i)=>b.setAttribute('aria-pressed',String(i===index)));
+  body.replaceChildren(node('div',null,'guide-copy'));
+  body.firstChild.append(node('strong','Step '+(index+1)+' of '+steps.length+' · '+steps[index][0]),node('p',steps[index][1]));
+  const next=button(index===steps.length-1?'Start again':'Next step →',()=>{showStep((index+1)%steps.length);body.lastChild.focus({preventScroll:true})});
+  body.append(next);
  }
- const timerRow=node('div',null,'row review-controls'),clock=node('output'),elapsed=()=>Math.floor(((state.ms||0)+(state.running?Math.max(0,Date.now()-state.running):0))/1000);
- const tick=()=>{const seconds=elapsed();clock.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+'∶'+String(seconds%60).padStart(2,'0')+' / 10 min';clock.className=seconds>600?'warn':'sub'};
- const persist=()=>{try{localStorage.setItem(key,JSON.stringify(state))}catch{status.textContent='Local storage unavailable'}};
- const toggle=button(state.running?'Pause timer':'Start timer',()=>{
-  if(state.running){state.ms=(state.ms||0)+Date.now()-state.running;state.running=0}
-  else state.running=Date.now();
-  toggle.textContent=state.running?'Pause timer':'Start timer';tick();persist()
- });
- timerRow.append(toggle,clock,button('Reset timer',()=>{state.ms=state.running=0;toggle.textContent='Start timer';tick();persist()}));
- tick();const interval=setInterval(()=>{if(!box.isConnected)clearInterval(interval);else if(state.running)tick()},1000);
- box.append(timerRow,node('small','Pause before leaving. Use roles and issue IDs only. Do not enter personal or confidential details.','sub'));
- const top=node('div',null,'row');control(top,'Review date','date','date');control(top,'Reviewer role','text','role');box.append(top,status);
- tasks.forEach((t,i)=>{const r=node('div',null,'review-task');control(r,(i===0||i===5?'1 min · ':'2 min · ')+t,'checkbox',i);control(r,'Owner / next action','text','note'+i);box.append(r)});
- update();
- box.append(button('Export review CSV',()=>csv('Monthly review',['Start','End','Date','Reviewer role','Elapsed seconds','Traffic filter','Check','Reviewed','Owner / next action'],tasks.map((t,i)=>[A.start,A.end,state.date,state.role,elapsed(),A.quality,t,state[i]?'Yes':'No',state['note'+i]]))));
+ steps.forEach(([label],i)=>nav.append(button((i+1)+'  '+label,()=>showStep(i))));
+ box.append(nav,body);showStep(0);
 }
 function segment(box,title,options,draw){
   const label=node('label',title),select=node('select'),area=node('div');
@@ -777,7 +781,7 @@ function content(){
     const opportunity=filtered.map(([,a])=>a).filter(a=>a?.sessions>=30&&Number.isFinite(a.rate)).sort((a,b)=>a.rate-b.rate)[0];
     insight(area,opportunity?'Lowest engagement among pages with 30+ visits in this selection · '+opportunity.path+' ('+fmt(100*opportunity.rate,1)+'% of '+fmt(opportunity.sessions)+' visits). Review the entry experience.':'No selected page has 30 measured visits for an engagement review.');
     const labels=[['Visits','sessions',''],['Engaged visits','engaged',''],['Engagement rate','rate','%'],['Avg. time','time','s']];
-    table(area,['Page',...labels.flatMap(([n])=>B?[n,'Prior','Change']:[n])],filtered.map(([path,a,b])=>[pathLink(path,(a||b).title),...labels.flatMap(([,field,u])=>[numberCell(a?.[field],u),...(B?[numberCell(b?.[field],u),delta(a?.[field],b?.[field],u)]:[])])]),{bars:true,search:true});
+    table(area,['Page',...labels.flatMap(([n])=>B?[n,'Prior','Change']:[n])],filtered.map(([path,a,b])=>[pathLink(path,(a||b).title),...labels.flatMap(([,field,u])=>[numberCell(a?.[field],u),...(B?[numberCell(b?.[field],u),delta(a?.[field],b?.[field],u)]:[])])]),{bars:true,search:true,summary:B?[0,1,2,3,7,10]:null});
   },0,'Content type');
   });
   if(B)comparison(panel('Largest traffic declines','half'),'Page','Visits',rankedPages.filter(r=>growth(r)<0).sort((a,b)=>(a[1].sessions-a[2].sessions)-(b[1].sessions-b[2].sessions)).slice(0,5).map(([path,a,b])=>[pathLink(path),a.sessions,b.sessions]));
@@ -788,15 +792,19 @@ function content(){
   });
 }
 function leads(){
+  const intro=node('section',null,'market-intro');
+  intro.append(node('h2','Get Started by market'),node('p','Each attempt counts when someone submits a form. A person may submit more than once. Confirm accepted inquiries in Marketo.'));
+  if(A.start<A.firstFullDay||B&&B.start<B.firstFullDay)intro.append(node('small','Tracking started '+dateText(A.trackingStart)+'. Changes appear when both periods are fully tracked.','sub'));
+  root.append(intro);
   for(const [key,name] of Object.entries(markets)){
-    const item=r=>r?.regions?.find(m=>m.market===key),box=panel(name,'third');
+    const item=r=>r?.regions?.find(m=>m.market===key),box=panel(name,'third market-total');
     kpi(box,item(A)?.count,item(B)?.count,'',true,A.start>=A.firstFullDay&&(!B||B.start>=B.firstFullDay));
-    if(A.start<A.firstFullDay)box.append(node('small','Tracking began '+dateText(A.trackingStart),'sub'));
+    box.append(node('small',A.end<A.trackingStart?'Before tracking':item(A)?.count===1?'Form attempt':'Form attempts','sub'));
     const tests=item(A)?.tests;
-    insight(box,attempt(A,item(A)?.count));
+
     if(tests)box.append(node('small',fmt(tests)+' QA '+(tests===1?'test':'tests')+' excluded','sub'));
   }
-  const trend=panel('Get Started submissions');tracking(trend);
+  const trend=panel('Get Started attempts over time');
   segment(trend,'Form market',['All markets','US','UK','AU'],(area,market)=>{
     chart(area,'Attempts',r=>r.trend?.filter(t=>market==='All markets'||t.market===market),'count');
     const campaigns=r=>market==='All markets'?r?.allCampaignPerformance:r?.campaignPerformance?.filter(v=>v.market===market);
@@ -808,7 +816,7 @@ function leads(){
     comparison(area,'Campaign · source / medium · market','Attempts',join(records(A),records(B),v=>[v.campaign,v.source,v.market].join(' · ')).map(([name,a,b])=>[name,a?.count,b?.count]),{additive:false,covered:()=>A.start>=A.firstFullDay&&B.start>=B.firstFullDay});
   });
   activity();
-  const groups=panel('Attempts per website visit');
+  const groups=panel('Form attempts by channel or device');
   groups.append(node('p','Rates require a full tracking window. A visitor may submit more than once.'));
   switcher(groups,['Channel','Device'],(area,key)=>performanceTable(area,key,A['by'+key],B?.['by'+key],'name'));
   actions(panel('Other website actions'));
@@ -816,31 +824,33 @@ function leads(){
 function performanceTable(area,label,one,two,key){
   if(label!=='Campaign'){
     const eligible=(one||[]).filter(x=>x.visits>=30&&Number.isFinite(x.submitRate));
-    insight(area,A.start<A.firstFullDay?attempt(A,A.regions?.[0]?.count):!eligible.length?'No measured group has 30 visits for a rate comparison.':leader(eligible.map(x=>[x.name,x.count]),'attempts')+' Only groups with 30+ visits are included.');
+    insight(area,A.start<A.firstFullDay?'Rates are shown only for periods starting '+dateText(A.firstFullDay)+' or later.':!eligible.length?'No measured group has 30 visits for a rate comparison.':leader(eligible.map(x=>[x.name,x.count]),'attempts')+' Only groups with 30+ visits are included.');
   }
   const rows=join(one,two,key).sort((a,b)=>(b[1]?.count||0)-(a[1]?.count||0));
-  table(area,[label,'Attempts','Visits','Rate',...(B?['Prior attempts','Prior visits','Prior rate','Rate change']:[])],rows.map(([name,a,b])=>[name,a?.count,a?.visits,numberCell(a?.submitRate,'%'),...(B?[b?.count,b?.visits,numberCell(b?.submitRate,'%'),delta(a?.submitRate,b?.submitRate,'%')]:[])]),{bars:true});
+  if(!rows.some(([,a,b])=>Number.isFinite(a?.submitRate)||Number.isFinite(b?.submitRate))){
+    table(area,[label,'Attempts','Visits',...(B?['Prior attempts','Prior visits']:[])],rows.map(([name,a,b])=>[name,a?.count,a?.visits,...(B?[b?.count,b?.visits]:[])]),{bars:true});
+    return;
+  }
+  table(area,[label,'Attempts','Visits','Rate',...(B?['Prior attempts','Prior visits','Prior rate','Rate change']:[])],rows.map(([name,a,b])=>[name,a?.count,a?.visits,numberCell(a?.submitRate,'%'),...(B?[b?.count,b?.visits,numberCell(b?.submitRate,'%'),delta(a?.submitRate,b?.submitRate,'%')]:[])]),{bars:true,summary:B?[0,1,2,3,4,7]:null});
 }
 function health(){
-  reviewList();
-  const coverage=r=>['ga4','gsc'].map(key=>{
-    const first=r[key+'From'],last=r[key+'Through'];
-    return [key==='ga4'?'GA4':'Search Console',r.errors[key]?'Connection error':!first||!last?'No rows':first>r.start&&last<r.end?'Within range':first>r.start?'Later start':last<r.end?'Through '+dateText(last):'Covered',first,last,localTime(r.sourceChecks?.[key])];
+  monthlyGuide();
+  const sources=panel('Latest available data');
+  const periods=[A,B].filter(Boolean);
+  const sourcesFor=r=>['ga4','gsc'].map(k=>{
+    const first=r[k+'From'],last=r[k+'Through'];
+    return [k==='ga4'?'GA4':'Search Console',r.errors[k]?'Connection error':!first||!last?'No data':dateText(first)+' – '+dateText(last),localTime(r.sourceChecks?.[k])];
   });
-  for(const [i,r] of [A,B].filter(Boolean).entries()){
-    const box=panel(i?'Comparison coverage':'Selected coverage',B?'half':'');
-    const gaps=coverage(r).filter(row=>row[1]!=='Covered');
-    insight(box,gaps.length?gaps.map(([name,status,first,last])=>first&&last&&status!=='Connection error'?name+' reports '+dateText(first)+' to '+dateText(last)+'.':name+' · '+status+'.').join(' '):'Both sources span the selected dates.');
-    table(box,['Source','Status','From','Through','Checked PT'],coverage(r));
-    box.append(node('p','Dates show the first and last observations returned in this window.','sep'));
-  }
+  const [current,priorSource]=periods.map(sourcesFor);
+  const describe=(key,label)=>A.errors[key]?label+' could not connect.':!A[key+'Through']?label+' returned no data.':label+' through '+dateText(A[key+'Through'])+'.';
+  insight(sources,describe('ga4','Website activity')+' '+describe('gsc','Google Search'));
+  table(sources,['Source','Selected dates',...(B?['Previous dates']:[]),'Last checked'],current.map(([label,range,time],i)=>[label,range,...(B?[priorSource[i][1]]:[]),time]));
   const dates=panel('Tracking timeline');
-  const status=(r,since)=>r.end<since?'Before tracking':r.start<=since?'Since '+dateText(since):'Tracked';
-  table(dates,['Form or action','Tracking began','Selected',...(B?['Comparison']:[])],[['Webinar and newsletter','2026-11-25'],['Guide and assessment','2026-11-26'],...Object.entries(markets).map(([k,name])=>[name+' · '+(k==='US'?'3481':'3586'),'2026-12-10'])].map(([n,s])=>[n,s,status(A,s),...(B?[status(B,s)]:[])]));
-  dates.append(node('p','Get Started · Production checks on December 10 and 14. First full day December 11, 2026.','sep'));
+  const status=(r,since)=>r.end<since?'Before tracking':r.start<=since?'Started during period':'Tracked';
+  table(dates,['Form or action','Tracking began','Selected',...(B?['Comparison']:[])],[['Webinar and newsletter','2026-11-25'],['Guide and assessment','2026-11-26'],...Object.entries(markets).map(([k,name])=>['Get Started · '+name,'2026-12-10'])].map(([n,s])=>[n,dateText(s),status(A,s),...(B?[status(B,s)]:[])]));
+  dates.append(node('p','Get Started tracking began on December 10. December 11 was the first full day.','sep'));
   const tracked=['2026-11-25','2026-11-26','2026-12-10'].filter(s=>A.start>s&&(!B||B.start>s)).length;
   insight(dates,tracked===3?'All tracked actions span the requested dates.':'Counts start on the dates below. Comparisons require two fully tracked periods.');
-  migrationPanel();
   const checks=panel('Traffic quality');
   comparison(checks,'Source','Sessions',[['Direct',A.direct?.count,B?.direct?.count],['No named campaign',A.untagged?.count,B?.untagged?.count]]);
   checks.append(node('p',A.untaggedDefinition));
@@ -871,7 +881,7 @@ function health(){
   campaignTracking(A,B);
   const days=(A.daily||[]).map(r=>r.sessions).sort((a,b)=>a-b),median=days.length?(days[(days.length-1)>>1]+days[days.length>>1])/2:0;
   const spikes=(A.daily||[]).filter(r=>!(A.campaignNotes||[]).some(e=>e.date===r.date)&&days.length>=7&&r.sessions>3*median);
-  const review=panel('Checks requiring evidence','checks');
+  const review=panel('Tracking notes','checks');
   insight(review,A.errors.ga4||days.length<7?'At least seven observed days are needed to review spikes.':fmt(spikes.length)+' additional days exceeded three times the median of '+fmt(median)+' sessions. '+(spikes.length?'Check referral sources.':'Continue monitoring campaign dates.'));
   table(review,['Check','Last checked','Next action'],[['Fragomen & HandOff traffic','2026-12-16','GTM v10 marker published. GA4 in Testing. Verify a processed filter match, a clean browser and corporate ranges before activation.'],['Form starts','Unverified','Validate same-session steps in GA4.'],['Campaign tags',A.tagChecks?A.checkedAt?.slice(0,10):'Unavailable','Compare source links against campaign names.'],['Unusual days',A.checkedAt?.slice(0,10),A.errors.ga4?'GA4 unavailable.':days.length<7?'Select at least seven observed days.':spikes.length?spikes.length+' days above 3× median. Inspect sources and locations.':'No unexplained days above 3× median.']]);
   if(spikes.length)review.append(node('p','Days to investigate · '+spikes.map(r=>r.date+' ('+r.sessions+')').join(', ')+'. High traffic alone does not identify bots.'));
@@ -922,7 +932,7 @@ function show(data){
   }
   if(tab==='overview')overview(data.insights);else views[tab]();
   for(const card of root.querySelectorAll('article')){
-    if(!card.querySelector('.card-reading'))insight(card,'This selection lacks sufficient verified data. Check Data Health.');
+    if(!card.matches('.monthly-guide,.market-total')&&!card.querySelector('.card-reading'))insight(card,'This selection lacks sufficient verified data. Check Data Health.');
   }
   if(tab==='traffic'){
     const [acq,device]=root.querySelectorAll('article.half');
@@ -1098,36 +1108,4 @@ function linkTools(area,draft,build){
    const status=node('p');controls.append(check);result.append(status);
   }catch(e){if(id===version)result.append(node('p',e instanceof TypeError?'Check the URL or reload the QR tool.':e.message||'Unable to build this link.','warn'))}
  }));
-}
-
-function migrationPanel(){
- const box=panel('Form migration checks');
- insight(box,'Retest each market separately. The UK and Australia share a Marketo ID, so the page path matters.');
- const status=node('p','Local QA record only. Do not enter customer data, URLs or credentials.','sub');
- const rows=[],all=['Consent denied','Consent granted','Returning visitor','Revoked','Invalid form','Retry','One event','Market','GA4 received','Test excluded'];
- box.append(status);
- const key='wr-migrations-v1';
- let store={};try{store=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
- const save=()=>{try{localStorage.setItem(key,JSON.stringify(store))}catch{status.textContent='Local storage unavailable. Export your record before leaving.'}};
- for(const market of ['US','UK','AU'])for(const provider of ['Marketo','HubSpot']){
-  const id=market+' '+provider,path='/'+market.toLowerCase()+'/get-started',row=store[id]??={};
-  const section=node('details',null,'review-unit'),summary=node('summary'),grid=node('div',null,'review-fields');
-  const update=()=>{summary.textContent=id+' · '+path+' · '+all.filter(k=>row[k]).length+' / '+all.length+' checked'};
-  section.append(summary,node('p',provider==='Marketo'?'onSubmit · Counts an attempt. Confirm the production ID before testing.':'Confirm the new form ID, event and success callback with the owner before testing.','sub'),grid);
-  const fields=['Form ID','Test date','Evidence reference',...all];
-  row['Form ID']??=provider==='Marketo'?(market==='US'?'3481':'3586'):'';
-  for(const k of fields){
-   const toggle=all.includes(k),l=node('label',null,toggle?'checkline':''),input=node('input');
-   input.type=toggle?'checkbox':k==='Test date'?'date':'text';
-   if(toggle)input.checked=!!row[k];else{input.maxLength=60;input.value=row[k]||''}
-   input.onchange=()=>{
-    if(!toggle&&!/^[a-zA-Z0-9 _-]{0,60}$/.test(input.value)){input.value=row[k]||'';status.textContent='Use short internal references only.';return}
-    if(k==='Form ID'&&input.value!==row[k]){for(const check of all)row[check]=false;for(const el of grid.querySelectorAll('input[type=checkbox]'))el.checked=false;for(const el of grid.querySelectorAll('input:not([type=checkbox])'))if(el!==input)el.value='';row['Test date']=row['Evidence reference']=''}
-    row[k]=toggle?input.checked:input.value;update();save()
-   };
-   l.append(input,document.createTextNode(k));if(!toggle)l.prepend(l.lastChild);grid.append(l);
-  }
-  update();box.append(section);rows.push([market,provider,path,row]);
- }
- box.append(button('Export migration checks',()=>csv('Migration checks',['Market','Provider','Path','Form ID','Date','Evidence reference',...all],rows.map(([m,p,path,r])=>[m,p,path,r['Form ID'],r['Test date'],r['Evidence reference'],...all.map(k=>r[k]?'Checked':'Pending')]))));
 }
